@@ -118,14 +118,14 @@ trúc bản ghi luồng (Flow Entry) như sau:
 ```c
 typedef struct
 {
-uint32*t src_ip; /* Địa chỉ IP nguồn */
-uint32_t dst_ip; /* Địa chỉ IP đích */
-uint16_t src_port; /* Cổng nguồn */
-uint16_t dst_port; /* Cổng đích */
-uint8_t protocol; /* Giao thức (TCP/UDP/...) */
-uint8_t worker_id; /* ID của Worker Core chịu trách nhiệm */
-uint64_t create_time; /* Thời điểm khởi tạo luồng (TSC) */
-uint64_t last_seen; /* Thời điểm gói tin cuối cùng xuất hiện */
+  uint32_t src_ip; /* Địa chỉ IP nguồn */
+  uint32_t dst_ip; /* Địa chỉ IP đích */
+  uint16_t src_port; /* Cổng nguồn */
+  uint16_t dst_port; /* Cổng đích */
+  uint8_t protocol; /* Giao thức (TCP/UDP/...) */
+  uint8_t worker_id; /* ID của Worker Core chịu trách nhiệm */
+  uint64_t create_time; /* Thời điểm khởi tạo luồng (TSC) */
+  uint64_t last_seen; /* Thời điểm gói tin cuối cùng xuất hiện */
 } flow_entry_t;
 ```
 
@@ -407,4 +407,5 @@ và tham gia các buổi review kỹ thuật định kỳ.
 
 **Họ và tên:** Nguyễn Ngọc Dũng  
 **Chức vụ:** Chuyên gia tối ưu hóa Data Plane - Viettel Network  
+**SĐT:** 0349606016  
 **Email liên hệ:** <dungnn11@viettel.com.vn>

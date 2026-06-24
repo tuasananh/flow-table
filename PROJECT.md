@@ -189,11 +189,13 @@ Worker Core đã đảm nhiệm gói tin đầu tiên. Quy trình xử lý chi t
 
 - **Bước 1:** Khi Flow mới xuất hiện, hệ thống tính toán
   $\text{Worker ID} = \text{Source IP}\ \%\ N$
-- **Bước 2:** Tạo một bản ghi Flow Entry mới (Ví dụ: Flow A => gán cho Worker 2).
+- **Bước 2:** Tạo một bản ghi Flow Entry mới (Ví dụ: Flow A => gán cho Worker
+  2).
 - **Bước 3:** Lưu thông tin ánh xạ này trực tiếp vào Flow Table cố định.
-- **Bước 4:** Đối với các gói tin tiếp theo thuộc luồng này, hệ thống sẽ thực hiện
-  tra cứu nhanh (Lookup) trong Flow Table. Nếu tìm thấy bản ghi, gói tin lập tức
-  được chuyển thẳng tới Worker 2 mà không cần phải chạy lại thuật toán băm IP.
+- **Bước 4:** Đối với các gói tin tiếp theo thuộc luồng này, hệ thống sẽ thực
+  hiện tra cứu nhanh (Lookup) trong Flow Table. Nếu tìm thấy bản ghi, gói tin
+  lập tức được chuyển thẳng tới Worker 2 mà không cần phải chạy lại thuật toán
+  băm IP.
 
 _Nguyên tắc cốt lõi: One Flow = One Worker Core. Cơ chế này loại bỏ hoàn toàn
 việc xáo trộn thứ tự gói tin (Packet Reordering) - một lỗi nghiêm trọng làm suy
@@ -208,22 +210,22 @@ cách chặt chẽ thông qua các thao tác cơ bản sau:
 
 Khi thực hiện lookup Five-Tuple mà không tìm thấy bản ghi tương ứng trong Flow
 Table, hệ thống xác định đây là một kết nối mới. Bản ghi `flow_entry_t` mới được
-tạo, nạp các giá trị trường mạng, thiết lập trường
-`create_time` và `last_seen` bằng giá trị bộ đếm chu kỳ CPU hiện tại `(rte_get_tsc_cycles())`
-và lưu vào bảng băm.
+tạo, nạp các giá trị trường mạng, thiết lập trường `create_time` và `last_seen`
+bằng giá trị bộ đếm chu kỳ CPU hiện tại `(rte_get_tsc_cycles())` và lưu vào bảng
+băm.
 
 ### Cập nhật luồng (Update/Keep-Alive)
 
 Đối với mỗi gói tin đến sau được định tuyến trúng luồng hiện tại, Worker
-Processor có trách nhiệm cập nhật lại timestamp trường `last_seen` bằng thời gian
-thực tế hiện hành. Thao tác này giúp xác nhận luồng mạng vẫn đang trong trạng
-thái sống (Active).
+Processor có trách nhiệm cập nhật lại timestamp trường `last_seen` bằng thời
+gian thực tế hiện hành. Thao tác này giúp xác nhận luồng mạng vẫn đang trong
+trạng thái sống (Active).
 
 ### Hết hạn luồng (Flow Aging & Timeout)
 
-> Quy định nghiệp vụ: Flow Timeout định mức là 5 giây. Nếu trong vòng 5 giây liên
-> tiếp không có bất kỳ gói tin nào thuộc luồng đó xuất hiện, luồng bị coi là đã
-> kết thúc.
+> Quy định nghiệp vụ: Flow Timeout định mức là 5 giây. Nếu trong vòng 5 giây
+> liên tiếp không có bất kỳ gói tin nào thuộc luồng đó xuất hiện, luồng bị coi
+> là đã kết thúc.
 
 Công thức kiểm tra hết hạn:
 
@@ -353,9 +355,9 @@ Cấu hình môi trường khuyến nghị:
 Chế độ chạy giả lập bằng PCAP (PCAP Replay mode):
 
 > Hệ thống tích hợp Driver ảo PCAP PMD của DPDK, cho phép đọc chuỗi gói tin liên
-> tục từ file kết xuất 'traffic.pcap' thay thế hoàn toàn cho NIC vật lý. Luồng xử
-> lý dữ liệu giả lập diễn ra tuần tự: PCAP Reader -> Dispatcher
-> -> Ring Buffers -> Workers Processing -> Realtime Statistics Display.
+> tục từ file kết xuất 'traffic.pcap' thay thế hoàn toàn cho NIC vật lý. Luồng
+> xử lý dữ liệu giả lập diễn ra tuần tự: PCAP Reader -> Dispatcher -> Ring
+> Buffers -> Workers Processing -> Realtime Statistics Display.
 
 ## 11. Kết quả đầu ra yêu cầu (Deliverables)
 

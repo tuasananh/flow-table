@@ -1,13 +1,180 @@
+#ifndef FLOW_TABLE_H
+#define FLOW_TABLE_H
+
+#include <generic/rte_byteorder.h>
+#include <rte_common.h>
 #include <rte_mbuf_core.h>
+#include <stdatomic.h>
 #include <stdint.h>
 
-typedef struct flow_key_t {
-  rte_be32_t src_ip;
-  rte_be32_t dst_ip;
-  rte_be16_t src_port;
-  rte_be16_t dst_port;
-  uint8_t protocol;
-  uint8_t padding[3]; // Padding to make it exactly 16 bytes
+/**
+ * @struct flow_key
+ * @brief 5-Tuple network identifier uniquely matching an IPv4/IPv6 packet flow.
+ *
+ * All IP addresses and ports are stored in Network Byte Order.
+ */
+typedef struct flow_key {
+  rte_be32_t src_ip;    // Source IP address - 4 bytes
+  rte_be32_t dst_ip;    // Destination IP address - 4 bytes
+  rte_be16_t src_port;  // Source L4 port - 2 bytes
+  rte_be16_t dst_port;  // Destination L4 port - 2 bytes
+  uint8_t protocol;     // L4 IP Protocol ID - 1 byte
+  uint8_t padding[3];   // Explicit padding to ensure 16-byte structure size
 } flow_key_t;
 
-flow_key_t extract_flow_key_from_mbuf(struct rte_mbuf *m);
+/**
+ * @brief Parse a DPDK message buffer and extract its 5-tuple flow key.
+ *
+ * @note For fields that are not present in the packet (e.g., ports for
+ * non-TCP/UDP protocols like ICMP), they default to 0.
+ *
+ * @param(in) m Pointer to the DPDK mbuf containing the packet.
+ * @return The extracted 5-tuple flow key. Returns a zeroed key for non-IP
+ * traffic.
+ */
+flow_key_t extract_flow_key_from_mbuf(struct rte_mbuf* m);
+
+/**
+ * @struct flow_entry
+ * @brief State tracking and telemetry data stored for a recorded network flow.
+ *
+ * Tracks the flow's life timestamps (using CPU TSC cycle counters) and metrics
+ * (packet and byte counters). These metrics are modified concurrently by worker
+ * cores using atomic instructions.
+ */
+typedef struct flow_entry {
+  rte_be32_t src_ip;        // Source IP address
+  rte_be32_t dst_ip;        // Destination IP address
+  rte_be16_t src_port;      // Source L4 port
+  rte_be16_t dst_port;      // Destination L4 port
+  uint8_t protocol;         // L4 Protocol ID
+  uint8_t worker_id;        // Pinned Worker thread index for Flow Affinity
+  uint8_t state;            // Flow status (e.g., Active, Closing)
+  uint8_t padding;          // Padding for structure alignment
+  uint64_t created_at_tsc;  // Timestamp when the flow was created (TSC cycles)
+  uint64_t updated_at_tsc;  // Timestamp of the last packet seen (TSC cycles)
+  _Atomic uint64_t pkt_count;        // Total packets processed in this flow
+  _Atomic uint64_t byte_count;       // Total bytes processed in this flow
+} __rte_cache_aligned flow_entry_t;  // Aligned to cache to avoid false sharing
+
+/**
+ * @struct flow_table_stats
+ * @brief Aggregated operational statistics for a flow table instance.
+ */
+typedef struct flow_table_stats {
+  uint64_t active_flows;   // Number of flows currently active in the table
+  uint64_t created_flows;  // Total flows created since table instantiation
+  uint64_t deleted_flows;  // Total flows deleted (manual + timed out)
+  uint64_t timeout_flows;  // Total flows deleted due to timeout/aging
+} flow_table_stats_t;
+
+/**
+ * @brief Opaque structure representing the Flow Table instance.
+ *
+ * The underlying representation (backing hash table, mempool, locks)
+ * is kept hidden to enforce encapsulation.
+ */
+typedef struct flow_table flow_table_t;
+
+/**
+ * @brief Allocate and initialize a new Flow Table instance on a specific
+ * socket.
+ *
+ * Sets up the underlying hash index and mempools needed for storing flow
+ * records on a specific NUMA socket for memory-affinity optimization.
+ *
+ * @param socket_id The target NUMA socket ID where memory should be allocated.
+ *                  Use SOCKET_ID_ANY (-1) to allocate on any available socket.
+ * @return Pointer to the newly allocated flow table instance.
+ * @return NULL if allocation fails due to memory exhaustion.
+ */
+flow_table_t* flow_table_new(int socket_id);
+
+/**
+ * @brief Safely destroy and release a Flow Table instance and all its contents.
+ *
+ * @param(in,out) table Pointer to the flow table instance to delete.
+ */
+void flow_table_free(flow_table_t* table);
+
+/**
+ * @brief Find an entry in the Flow Table matching a 5-tuple key.
+ *
+ * Performs a lock-free/concurrent search for the 5-tuple key in the hash table.
+ * If found, retrieves the associated `flow_entry_t` object.
+ *
+ * @param(in) table Pointer to the flow table instance.
+ * @param(in) key Pointer to the 5-tuple flow key.
+ * @param(out) out_entry Double pointer to store the address of the found flow
+ * entry.
+ *
+ * @return >= 0 representing the internal hash index on success (entry found).
+ * @return -EINVAL if the table is uninitialized or parameters are NULL.
+ * @return -ENOENT if the key is not present in the flow table.
+ */
+int flow_table_lookup(flow_table_t* table, const flow_key_t* key,
+                      flow_entry_t** out_entry);
+
+/**
+ * @brief Perform bulk/batch lookup for a list of flow keys.
+ *
+ * Parallelizes the lookup of multiple keys using software memory prefetching
+ * and CPU SIMD operations to maximize DPDK packet processing throughput.
+ *
+ * @param(in) table Pointer to the flow table instance.
+ * @param(in) keys Array of pointers to flow_key_t.
+ * @param(in) count Number of keys in the batch.
+ * @param(out) out_entries Array to store the addresses of the found flow
+ * entries. An entry is set to NULL if its corresponding key is not found.
+ *
+ * @return 0 on success.
+ * @return -EINVAL if the table is uninitialized or parameters are NULL.
+ */
+int flow_table_lookup_builk(flow_table_t* table, const flow_key_t** keys,
+                            uint32_t count, flow_entry_t** out_entries);
+
+/**
+ * @brief Create and insert a new flow into the Flow Table.
+ *
+ * Allocates a new `flow_entry_t` from the mempool, populates its metadata, and
+ * inserts the key-data pair into the hash table.
+ *
+ * @note This function is thread-safe and can be called concurrently by
+ * different threads.
+ *
+ * @param(in,out) table Pointer to the flow table instance.
+ * @param(in) key Pointer to the 5-tuple flow key.
+ * @param(in) worker_id Pinned Worker Core ID for flow routing.
+ * @param(out) out_entry Double pointer to store the address of the newly
+ * inserted entry.
+ *
+ * @return 0 on successful insertion.
+ * @return -EINVAL if the flow table is not initialized.
+ * @return -ENOMEM / -ENOSPC if the mempool is exhausted or the hash table is
+ * full.
+ * @return -EEXIST if the key already exists (in case of write races).
+ */
+int flow_table_add(flow_table_t* table, flow_key_t* key, uint8_t worker_id,
+                   flow_entry_t** out_entry);
+
+/**
+ * @brief Retrieve aggregated telemetry statistics for the Flow Table.
+ *
+ * @param(in) table Pointer to the flow table instance.
+ * @param(out) stats Pointer to the statistics structure to populate.
+ * @return 0 on success, negative error code on failure.
+ */
+int flow_table_get_stats(flow_table_t* table, flow_table_stats_t* stats);
+
+/**
+ * @brief Perform periodic aging cleanup of timed-out flow entries.
+ *
+ * Iterates through the flow table, identifies active flows that have exceeded
+ * the timeout period, and queues them for RCU-based safe reclamation.
+ *
+ * @param(in,out) table Pointer to the flow table instance.
+ * @return 0 on success, negative error code on failure.
+ */
+int flow_table_aging_cleanup(flow_table_t* table);
+
+#endif /* FLOW_TABLE_H */

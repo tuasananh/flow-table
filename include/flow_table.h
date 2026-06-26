@@ -2,8 +2,11 @@
 #define FLOW_TABLE_H
 
 #include <generic/rte_byteorder.h>
+#include <generic/rte_spinlock.h>
 #include <rte_common.h>
+#include <rte_hash.h>
 #include <rte_mbuf_core.h>
+#include <rte_mempool.h>
 #include <stdatomic.h>
 #include <stdint.h>
 
@@ -77,6 +80,20 @@ typedef struct flow_table_stats {
  * The underlying representation (backing hash table, mempool, locks)
  * is kept hidden to enforce encapsulation.
  */
+struct flow_table {
+  struct rte_hash* hash_table;
+  struct rte_mempool* flow_entry_pool;
+
+  rte_spinlock_t write_lock;  // Add/Del Lock (Lookup is lock-free)
+  uint64_t timeout_cycles;    // Timeout threshold as CPU cycles
+
+  // Statistics
+  _Atomic uint64_t active_flows;
+  _Atomic uint64_t created_flows;
+  _Atomic uint64_t deleted_flows;
+  _Atomic uint64_t timeout_flows;
+};
+
 typedef struct flow_table flow_table_t;
 
 /**
@@ -118,8 +135,10 @@ void flow_table_free(flow_table_t* table);
  * @return >= 0 representing the internal hash index on success (entry found).
  * @return -ENOENT if the key is not present in the flow table.
  */
-int flow_table_lookup(flow_table_t* table, const flow_key_t* key,
-                      flow_entry_t** out_entry);
+static inline int flow_table_lookup(flow_table_t* table, const flow_key_t* key,
+                                    flow_entry_t** out_entry) {
+  return rte_hash_lookup_data(table->hash_table, key, (void**)out_entry);
+}
 
 /**
  * @brief Perform bulk/batch lookup for a list of flow keys.
@@ -131,16 +150,27 @@ int flow_table_lookup(flow_table_t* table, const flow_key_t* key,
  * table, keys, and out_entries are not NULL. Passing NULL pointers will result
  * in undefined behavior / segmentation faults.
  *
+ * @warning The batch size `count` must not exceed `RTE_HASH_LOOKUP_BULK_MAX`
+ * (64). Passing a count larger than 64 will result in a DPDK library error
+ * (-EINVAL).
+ *
  * @param[in] table Pointer to the flow table instance.
  * @param[in] keys Array of pointers to flow_key_t.
- * @param[in] count Number of keys in the batch.
+ * @param[in] num_keys Number of keys in the batch. Must be <= 64.
+ * @param[out] hit_mask Pointer to a bitmask where bits set to 1 represent key
+ * hits.
  * @param[out] out_entries Array to store the addresses of the found flow
- * entries. An entry is set to NULL if its corresponding key is not found.
+ * entries.
  *
  * @return 0 on success.
  */
-int flow_table_lookup_builk(flow_table_t* table, const flow_key_t** keys,
-                            uint32_t count, flow_entry_t** out_entries);
+static inline int flow_table_lookup_bulk(flow_table_t* table,
+                                         const flow_key_t** keys,
+                                         uint32_t num_keys, uint64_t* hit_mask,
+                                         flow_entry_t** out_entries) {
+  return rte_hash_lookup_bulk_data(table->hash_table, (const void**)keys,
+                                   num_keys, hit_mask, (void**)out_entries);
+}
 
 /**
  * @brief Create and insert a new flow into the Flow Table.

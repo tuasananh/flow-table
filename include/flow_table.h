@@ -106,13 +106,16 @@ void flow_table_free(flow_table_t* table);
  * Performs a lock-free/concurrent search for the 5-tuple key in the hash table.
  * If found, retrieves the associated `flow_entry_t` object.
  *
+ * @warning This function is on the fast-path. The caller must guarantee that
+ * table, key, and out_entry are not NULL. Passing NULL pointers will result
+ * in undefined behavior / segmentation faults.
+ *
  * @param[in] table Pointer to the flow table instance.
  * @param[in] key Pointer to the 5-tuple flow key.
  * @param[out] out_entry Double pointer to store the address of the found flow
  * entry.
  *
  * @return >= 0 representing the internal hash index on success (entry found).
- * @return -EINVAL if the table is uninitialized or parameters are NULL.
  * @return -ENOENT if the key is not present in the flow table.
  */
 int flow_table_lookup(flow_table_t* table, const flow_key_t* key,
@@ -124,6 +127,10 @@ int flow_table_lookup(flow_table_t* table, const flow_key_t* key,
  * Parallelizes the lookup of multiple keys using software memory prefetching
  * and CPU SIMD operations to maximize DPDK packet processing throughput.
  *
+ * @warning This function is on the fast-path. The caller must guarantee that
+ * table, keys, and out_entries are not NULL. Passing NULL pointers will result
+ * in undefined behavior / segmentation faults.
+ *
  * @param[in] table Pointer to the flow table instance.
  * @param[in] keys Array of pointers to flow_key_t.
  * @param[in] count Number of keys in the batch.
@@ -131,7 +138,6 @@ int flow_table_lookup(flow_table_t* table, const flow_key_t* key,
  * entries. An entry is set to NULL if its corresponding key is not found.
  *
  * @return 0 on success.
- * @return -EINVAL if the table is uninitialized or parameters are NULL.
  */
 int flow_table_lookup_builk(flow_table_t* table, const flow_key_t** keys,
                             uint32_t count, flow_entry_t** out_entries);
@@ -145,6 +151,10 @@ int flow_table_lookup_builk(flow_table_t* table, const flow_key_t** keys,
  * @note This function is NOT thread-safe for concurrent additions. It must
  * only be called by a single writer thread (e.g., the RX/Dispatcher thread).
  *
+ * @warning The caller must guarantee that table, key, and out_entry are not
+ * NULL. Passing NULL pointers will result in undefined behavior / segmentation
+ * faults.
+ *
  * @warning The caller is responsible for ensuring that the key does not already
  * exist in the flow table (typically by calling flow_table_lookup first) before
  * calling this function. Passing a duplicate key will result in undefined
@@ -157,9 +167,8 @@ int flow_table_lookup_builk(flow_table_t* table, const flow_key_t** keys,
  * inserted entry.
  *
  * @return 0 on successful insertion.
- * @return -EINVAL if the flow table is not initialized.
- * @return -ENOMEM / -ENOSPC if the mempool is exhausted or the hash table is
- * full.
+ * @return -ENOENT if the mempool is exhausted
+ * @return -ENOSPC if the hash table is full
  */
 int flow_table_add(flow_table_t* table, flow_key_t* key, uint8_t worker_id,
                    flow_entry_t** out_entry);

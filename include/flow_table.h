@@ -2,11 +2,11 @@
 #define FLOW_TABLE_H
 
 #include <generic/rte_byteorder.h>
-#include <generic/rte_spinlock.h>
 #include <rte_common.h>
 #include <rte_hash.h>
 #include <rte_mbuf_core.h>
 #include <rte_mempool.h>
+#include <rte_rcu_qsbr.h>
 #include <stdatomic.h>
 #include <stdint.h>
 
@@ -83,8 +83,8 @@ typedef struct flow_table_stats {
 struct flow_table {
   struct rte_hash* hash_table;
   struct rte_mempool* flow_entry_pool;
+  struct rte_rcu_qsbr* rcu_qsbr;  // RCU context for lock-free reclamation
 
-  rte_spinlock_t write_lock;  // Add/Del Lock (Lookup is lock-free)
   uint64_t timeout_cycles;    // Timeout threshold as CPU cycles
 
   // Statistics
@@ -222,5 +222,57 @@ int flow_table_get_stats(flow_table_t* table, flow_table_stats_t* stats);
  * @return 0 on success, negative error code on failure.
  */
 int flow_table_aging_cleanup(flow_table_t* table);
+
+/**
+ * @brief Register a thread to report its quiescent state on a Flow Table's RCU context.
+ *
+ * @param table Pointer to the flow table instance.
+ * @param thread_id Thread index between 0 and max_threads - 1.
+ * @return 0 on success, negative error code on failure.
+ */
+static inline int flow_table_register_thread(flow_table_t* table, unsigned int thread_id) {
+  return rte_rcu_qsbr_thread_register(table->rcu_qsbr, thread_id);
+}
+
+/**
+ * @brief Unregister a thread from the RCU quiescent state tracking.
+ *
+ * @param table Pointer to the flow table instance.
+ * @param thread_id Thread index to unregister.
+ * @return 0 on success, negative error code on failure.
+ */
+static inline int flow_table_unregister_thread(flow_table_t* table, unsigned int thread_id) {
+  return rte_rcu_qsbr_thread_unregister(table->rcu_qsbr, thread_id);
+}
+
+/**
+ * @brief Mark a registered thread as online (active reader).
+ *
+ * @param table Pointer to the flow table instance.
+ * @param thread_id Thread index to set online.
+ */
+static inline void flow_table_thread_online(flow_table_t* table, unsigned int thread_id) {
+  rte_rcu_qsbr_thread_online(table->rcu_qsbr, thread_id);
+}
+
+/**
+ * @brief Mark a registered thread as offline (inactive reader).
+ *
+ * @param table Pointer to the flow table instance.
+ * @param thread_id Thread index to set offline.
+ */
+static inline void flow_table_thread_offline(flow_table_t* table, unsigned int thread_id) {
+  rte_rcu_qsbr_thread_offline(table->rcu_qsbr, thread_id);
+}
+
+/**
+ * @brief Report a quiescent state for a registered thread.
+ *
+ * @param table Pointer to the flow table instance.
+ * @param thread_id Thread index reporting the quiescent state.
+ */
+static inline void flow_table_quiescent_state(flow_table_t* table, unsigned int thread_id) {
+  rte_rcu_qsbr_quiescent(table->rcu_qsbr, thread_id);
+}
 
 #endif /* FLOW_TABLE_H */

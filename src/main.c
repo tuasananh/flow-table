@@ -1,3 +1,5 @@
+#include <arpa/inet.h>
+#include <generic/rte_byteorder.h>
 #include <netinet/in.h>
 #include <rte_byteorder.h>
 #include <rte_common.h>
@@ -13,28 +15,33 @@
 #include <rte_mempool.h>
 #include <rte_tcp.h>
 #include <rte_udp.h>
+#include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <sys/socket.h>
+#include <time.h>
 
-static void format_ipv4_addr(rte_be32_t ip, char *buf, size_t size) {
+static void format_ipv4_addr(rte_be32_t ip, char* buf, size_t size) {
   struct in_addr addr;
   addr.s_addr = ip;
   inet_ntop(AF_INET, &addr, buf, size);
 }
 
-static void print_packet_info(struct rte_mbuf *m) {
+static void print_packet_info(struct rte_mbuf* m) {
   time_t raw_time;
   struct tm time_info;
-  char time_str[32];
+  const size_t MAX_LEN = 32;
+  char time_str[MAX_LEN];
 
-  time(&raw_time);
+  (void)time(&raw_time);
 
   localtime_r(&raw_time, &time_info);
 
-  strftime(time_str, sizeof(time_str), "%Y-%m-%d %H:%M:%S", &time_info);
+  (void)strftime(time_str, sizeof(time_str), "%Y-%m-%d %H:%M:%S", &time_info);
 
   printf("[%s]\n", time_str);
   // Get the pointer to the start of packet data
-  struct rte_ether_hdr *eth_hdr = rte_pktmbuf_mtod(m, struct rte_ether_hdr *);
+  struct rte_ether_hdr* eth_hdr = rte_pktmbuf_mtod(m, struct rte_ether_hdr*);
 
   char src_mac[RTE_ETHER_ADDR_FMT_SIZE];
   char dst_mac[RTE_ETHER_ADDR_FMT_SIZE];
@@ -48,7 +55,7 @@ static void print_packet_info(struct rte_mbuf *m) {
 
   if (ether_type == RTE_ETHER_TYPE_IPV4) {
     // The IPv4 Header is directly after the Ethernet Header
-    struct rte_ipv4_hdr *ip_hdr = (struct rte_ipv4_hdr *)(eth_hdr + 1);
+    struct rte_ipv4_hdr* ip_hdr = (struct rte_ipv4_hdr*)(eth_hdr + 1);
 
     char src_ip[INET_ADDRSTRLEN];
     char dst_ip[INET_ADDRSTRLEN];
@@ -63,16 +70,16 @@ static void print_packet_info(struct rte_mbuf *m) {
     uint32_t ip_hdr_len = (ip_hdr->version_ihl & RTE_IPV4_HDR_IHL_MASK) * 4;
 
     if (ip_hdr->next_proto_id == IPPROTO_TCP) {
-      struct rte_tcp_hdr *tcp_hdr =
-          (struct rte_tcp_hdr *)(((char *)ip_hdr) + ip_hdr_len);
+      struct rte_tcp_hdr* tcp_hdr =
+          (struct rte_tcp_hdr*)(((char*)ip_hdr) + ip_hdr_len);
 
       uint16_t src_port = rte_be_to_cpu_16(tcp_hdr->src_port);
       uint16_t dst_port = rte_be_to_cpu_16(tcp_hdr->dst_port);
 
       printf("    L4: TCP Port Src=%u -> Dst=%u\n", src_port, dst_port);
     } else if (ip_hdr->next_proto_id == IPPROTO_UDP) {
-      struct rte_udp_hdr *udp_hdr =
-          (struct rte_udp_hdr *)(((char *)ip_hdr) + ip_hdr_len);
+      struct rte_udp_hdr* udp_hdr =
+          (struct rte_udp_hdr*)(((char*)ip_hdr) + ip_hdr_len);
 
       uint16_t src_port = rte_be_to_cpu_16(udp_hdr->src_port);
       uint16_t dst_port = rte_be_to_cpu_16(udp_hdr->dst_port);
@@ -83,11 +90,12 @@ static void print_packet_info(struct rte_mbuf *m) {
   printf("\n");
 }
 
-static void init_port(uint16_t port_id, struct rte_mempool *mbuf_pool) {
+static void init_port(uint16_t port_id, struct rte_mempool* mbuf_pool) {
   struct rte_eth_conf port_conf = {
       .rxmode = {.max_lro_pkt_size = RTE_ETHER_MAX_LEN}};
 
-  const uint16_t nb_rx_queues = 1, nb_tx_queues = 1;
+  const uint16_t nb_rx_queues = 1;
+  const uint16_t nb_tx_queues = 1;
 
   // Configure the Ethernet device
   int ret =
@@ -143,7 +151,7 @@ static void init_port(uint16_t port_id, struct rte_mempool *mbuf_pool) {
   }
 }
 
-int main(int argc, char **argv) {
+int main(int argc, char** argv) {
   // Initialize Environment Abstration Layer
   int ret = rte_eal_init(argc, argv);
 
@@ -167,8 +175,11 @@ int main(int argc, char **argv) {
            port_id);
   }
 
-  struct rte_mempool *mbuf_pool = rte_pktmbuf_pool_create(
-      "mbuf_pool", 16384, 128, 0, RTE_MBUF_DEFAULT_BUF_SIZE, rte_socket_id());
+  const uint32_t POOL_SIZE = 16384;
+  const uint32_t CACHE_SIZE = 128;
+  struct rte_mempool* mbuf_pool =
+      rte_pktmbuf_pool_create("mbuf_pool", POOL_SIZE, CACHE_SIZE, 0,
+                              RTE_MBUF_DEFAULT_BUF_SIZE, (int)rte_socket_id());
 
   if (mbuf_pool == NULL) {
     rte_exit(EXIT_FAILURE, "Cannot init mbuf pool\n");
@@ -181,7 +192,7 @@ int main(int argc, char **argv) {
 
   while (true) {
     const uint16_t BURST_SIZE = 32;
-    struct rte_mbuf *bufs[BURST_SIZE];
+    struct rte_mbuf* bufs[BURST_SIZE];
 
     const uint16_t nb_rx = rte_eth_rx_burst(port_id, 0, bufs, BURST_SIZE);
 

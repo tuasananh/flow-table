@@ -189,10 +189,112 @@ void test_extract_tcp_with_options(struct rte_mempool *pool) {
   PASS();
 }
 
+void test_flow_table_lifecycle(void) {
+  flow_table_t* table = flow_table_new(SOCKET_ID_ANY);
+  assert(table != NULL);
+
+  flow_table_stats_t stats;
+  int ret = flow_table_get_stats(table, &stats);
+  assert(ret == 0);
+  assert(stats.active_flows == 0);
+  assert(stats.created_flows == 0);
+  assert(stats.deleted_flows == 0);
+  assert(stats.timeout_flows == 0);
+
+  // Register worker thread 0
+  ret = flow_table_register_thread(table, 0);
+  assert(ret == 0);
+  flow_table_thread_online(table, 0);
+
+  flow_key_t key;
+  memset(&key, 0, sizeof(flow_key_t));
+  key.src_ip = rte_cpu_to_be_32(RTE_IPV4(10, 0, 0, 1));
+  key.dst_ip = rte_cpu_to_be_32(RTE_IPV4(10, 0, 0, 2));
+  key.src_port = rte_cpu_to_be_16(1234);
+  key.dst_port = rte_cpu_to_be_16(80);
+  key.protocol = IPPROTO_TCP;
+
+  flow_entry_t* entry = NULL;
+  ret = flow_table_add(table, &key, 0, &entry);
+  assert(ret == 0);
+  assert(entry != NULL);
+
+  flow_entry_t* found = NULL;
+  ret = flow_table_lookup(table, &key, &found);
+  assert(ret >= 0);
+  assert(found == entry);
+
+  flow_table_thread_offline(table, 0);
+  flow_table_unregister_thread(table, 0);
+  flow_table_free(table);
+  PASS();
+}
+
+void test_flow_table_rcu_reclaim(void) {
+  flow_table_t* table = flow_table_new(SOCKET_ID_ANY);
+  assert(table != NULL);
+
+  // Register threads 0 and 1
+  assert(flow_table_register_thread(table, 0) == 0);
+  assert(flow_table_register_thread(table, 1) == 0);
+  flow_table_thread_online(table, 0);
+  flow_table_thread_online(table, 1);
+
+  unsigned int init_avail = rte_mempool_avail_count(table->flow_entry_pool);
+
+  flow_key_t key;
+  memset(&key, 0, sizeof(flow_key_t));
+  key.src_ip = rte_cpu_to_be_32(RTE_IPV4(192, 168, 1, 1));
+  key.dst_ip = rte_cpu_to_be_32(RTE_IPV4(192, 168, 1, 2));
+  key.protocol = IPPROTO_UDP;
+
+  flow_entry_t* entry = NULL;
+  assert(flow_table_add(table, &key, 0, &entry) == 0);
+  
+  unsigned int after_add_avail = rte_mempool_avail_count(table->flow_entry_pool);
+  assert(after_add_avail == init_avail - 1);
+
+  // Simulate timeout by backdating last_seen_at_tsc
+  uint64_t tsc_hz = rte_get_tsc_hz();
+  entry->last_seen_at_tsc = rte_get_tsc_cycles() - (10 * tsc_hz);
+
+  // Run aging. This will delete the key from the hash table and queue to RCU.
+  assert(flow_table_aging_cleanup(table) == 0);
+
+  // Verification: lookup should fail now
+  flow_entry_t* found = NULL;
+  assert(flow_table_lookup(table, &key, &found) < 0);
+
+  // Verification: since threads 0 and 1 are online and haven't reported quiescent state yet,
+  // the entry must NOT be reclaimed/freed to the mempool.
+  unsigned int after_aging_avail = rte_mempool_avail_count(table->flow_entry_pool);
+  assert(after_aging_avail == after_add_avail);
+
+  // Thread 0 reports quiescent state
+  flow_table_quiescent_state(table, 0);
+  assert(flow_table_aging_cleanup(table) == 0);
+  // Still not reclaimed because thread 1 has not reported quiescent state
+  assert(rte_mempool_avail_count(table->flow_entry_pool) == after_add_avail);
+
+  // Thread 1 reports quiescent state
+  flow_table_quiescent_state(table, 1);
+  assert(flow_table_aging_cleanup(table) == 0);
+  
+  // Now it must be reclaimed! Avail count should go back to init_avail.
+  assert(rte_mempool_avail_count(table->flow_entry_pool) == init_avail);
+
+  flow_table_thread_offline(table, 0);
+  flow_table_thread_offline(table, 1);
+  flow_table_unregister_thread(table, 0);
+  flow_table_unregister_thread(table, 1);
+  flow_table_free(table);
+  PASS();
+}
+
 int main(void) {
-  // Initialize EAL in no-huge mode with core 0
-  char *eal_args[] = {"test_flow_table", "-l", "0", "--no-huge", NULL};
-  int ret = rte_eal_init(4, eal_args);
+  // Initialize EAL in no-huge mode with core 0 and 1024MB allocated memory
+  char *eal_args[] = {"test_flow_table", "-l", "0", "--no-huge", "-m", "1024", NULL};
+  int ret = rte_eal_init(6, eal_args);
   if (ret < 0) {
     fprintf(stderr, "Failed to initialize EAL\n");
     return 1;
@@ -213,6 +315,9 @@ int main(void) {
   test_extract_icmp(pool);
   test_extract_arp(pool);
   test_extract_tcp_with_options(pool);
+  
+  test_flow_table_lifecycle();
+  test_flow_table_rcu_reclaim();
 
   printf("\nAll flow_table tests PASSED!\n");
 

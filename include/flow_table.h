@@ -28,7 +28,7 @@ typedef struct flow_key {
  * @note For fields that are not present in the packet (e.g., ports for
  * non-TCP/UDP protocols like ICMP), they default to 0.
  *
- * @param(in) m Pointer to the DPDK mbuf containing the packet.
+ * @param[in] m Pointer to the DPDK mbuf containing the packet.
  * @return The extracted 5-tuple flow key. Returns a zeroed key for non-IP
  * traffic.
  */
@@ -96,7 +96,7 @@ flow_table_t* flow_table_new(int socket_id);
 /**
  * @brief Safely destroy and release a Flow Table instance and all its contents.
  *
- * @param(in,out) table Pointer to the flow table instance to delete.
+ * @param[in,out] table Pointer to the flow table instance to delete.
  */
 void flow_table_free(flow_table_t* table);
 
@@ -106,9 +106,9 @@ void flow_table_free(flow_table_t* table);
  * Performs a lock-free/concurrent search for the 5-tuple key in the hash table.
  * If found, retrieves the associated `flow_entry_t` object.
  *
- * @param(in) table Pointer to the flow table instance.
- * @param(in) key Pointer to the 5-tuple flow key.
- * @param(out) out_entry Double pointer to store the address of the found flow
+ * @param[in] table Pointer to the flow table instance.
+ * @param[in] key Pointer to the 5-tuple flow key.
+ * @param[out] out_entry Double pointer to store the address of the found flow
  * entry.
  *
  * @return >= 0 representing the internal hash index on success (entry found).
@@ -124,10 +124,10 @@ int flow_table_lookup(flow_table_t* table, const flow_key_t* key,
  * Parallelizes the lookup of multiple keys using software memory prefetching
  * and CPU SIMD operations to maximize DPDK packet processing throughput.
  *
- * @param(in) table Pointer to the flow table instance.
- * @param(in) keys Array of pointers to flow_key_t.
- * @param(in) count Number of keys in the batch.
- * @param(out) out_entries Array to store the addresses of the found flow
+ * @param[in] table Pointer to the flow table instance.
+ * @param[in] keys Array of pointers to flow_key_t.
+ * @param[in] count Number of keys in the batch.
+ * @param[out] out_entries Array to store the addresses of the found flow
  * entries. An entry is set to NULL if its corresponding key is not found.
  *
  * @return 0 on success.
@@ -142,20 +142,24 @@ int flow_table_lookup_builk(flow_table_t* table, const flow_key_t** keys,
  * Allocates a new `flow_entry_t` from the mempool, populates its metadata, and
  * inserts the key-data pair into the hash table.
  *
- * @note This function is thread-safe and can be called concurrently by
- * different threads.
+ * @note This function is NOT thread-safe for concurrent additions. It must
+ * only be called by a single writer thread (e.g., the RX/Dispatcher thread).
  *
- * @param(in,out) table Pointer to the flow table instance.
- * @param(in) key Pointer to the 5-tuple flow key.
- * @param(in) worker_id Pinned Worker Core ID for flow routing.
- * @param(out) out_entry Double pointer to store the address of the newly
+ * @warning The caller is responsible for ensuring that the key does not already
+ * exist in the flow table (typically by calling flow_table_lookup first) before
+ * calling this function. Passing a duplicate key will result in undefined
+ * behavior and memory leaks.
+ *
+ * @param[in,out] table Pointer to the flow table instance.
+ * @param[in] key Pointer to the 5-tuple flow key.
+ * @param[in] worker_id Pinned Worker Core ID for flow routing.
+ * @param[out] out_entry Double pointer to store the address of the newly
  * inserted entry.
  *
  * @return 0 on successful insertion.
  * @return -EINVAL if the flow table is not initialized.
  * @return -ENOMEM / -ENOSPC if the mempool is exhausted or the hash table is
  * full.
- * @return -EEXIST if the key already exists (in case of write races).
  */
 int flow_table_add(flow_table_t* table, flow_key_t* key, uint8_t worker_id,
                    flow_entry_t** out_entry);
@@ -163,8 +167,8 @@ int flow_table_add(flow_table_t* table, flow_key_t* key, uint8_t worker_id,
 /**
  * @brief Retrieve aggregated telemetry statistics for the Flow Table.
  *
- * @param(in) table Pointer to the flow table instance.
- * @param(out) stats Pointer to the statistics structure to populate.
+ * @param[in] table Pointer to the flow table instance.
+ * @param[out] stats Pointer to the statistics structure to populate.
  * @return 0 on success, negative error code on failure.
  */
 int flow_table_get_stats(flow_table_t* table, flow_table_stats_t* stats);
@@ -175,7 +179,7 @@ int flow_table_get_stats(flow_table_t* table, flow_table_stats_t* stats);
  * Iterates through the flow table, identifies active flows that have exceeded
  * the timeout period, and queues them for RCU-based safe reclamation.
  *
- * @param(in,out) table Pointer to the flow table instance.
+ * @param[in,out] table Pointer to the flow table instance.
  * @return 0 on success, negative error code on failure.
  */
 int flow_table_aging_cleanup(flow_table_t* table);

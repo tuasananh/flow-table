@@ -1,7 +1,9 @@
 #include "flow_table.h"
 
+#include <asm-generic/errno-base.h>
 #include <generic/rte_cycles.h>
 #include <generic/rte_spinlock.h>
+#include <rte_branch_prediction.h>
 #include <rte_build_config.h>
 #include <rte_byteorder.h>
 #include <rte_ether.h>
@@ -55,20 +57,6 @@ flow_key_t extract_flow_key_from_mbuf(struct rte_mbuf* m) {
 
   return key;
 }
-
-struct flow_table {
-  struct rte_hash* hash_table;
-  struct rte_mempool* flow_entry_pool;
-
-  rte_spinlock_t write_lock;  // Add/Del Lock (Lookup is lock-free)
-  uint64_t timeout_cycles;    // Timeout threshold as CPU cycles
-
-  // Statistics
-  _Atomic uint64_t active_flows;
-  _Atomic uint64_t created_flows;
-  _Atomic uint64_t deleted_flows;
-  _Atomic uint64_t timeout_flows;
-};
 
 #define FLOW_TABLE_SIZE (1 << 20)
 #define RCU_RECLAIM_BUFFER_SIZE (1 << 10)
@@ -144,4 +132,53 @@ void flow_table_free(flow_table_t* table) {
   rte_hash_free(table->hash_table);
   rte_mempool_free(table->flow_entry_pool);
   rte_free(table);
+}
+
+int flow_table_add(flow_table_t* table, flow_key_t* key, uint8_t worker_id,
+                   flow_entry_t** out_entry) {
+  // 1. Lockless lookup (LF) first to catch intra-burst duplicates
+  void* existing_entry = NULL;
+  if (rte_hash_lookup_data(table->hash_table, key, &existing_entry) >= 0) {
+    *out_entry = (flow_entry_t*)existing_entry;
+    return -EEXIST;
+  }
+
+  // 2. Key is truly new: now allocate from the mempool
+  flow_entry_t* new_entry;
+  int ret = rte_mempool_get(table->flow_entry_pool, (void**)&new_entry);
+  if (ret < 0) {
+    return ret;
+  }
+
+  // 3. Initialize the new flow entry fields
+  new_entry->src_ip = key->src_ip;
+  new_entry->dst_ip = key->dst_ip;
+  new_entry->src_port = key->src_port;
+  new_entry->dst_port = key->dst_port;
+  new_entry->protocol = key->protocol;
+  new_entry->worker_id = worker_id;
+  new_entry->state = FLOW_STATE_ACTIVE;
+  new_entry->padding = 0;
+  new_entry->created_at_tsc = rte_get_tsc_cycles();
+  new_entry->last_seen_at_tsc = new_entry->created_at_tsc;
+  atomic_init(&new_entry->pkt_count, 0);
+  atomic_init(&new_entry->byte_count, 0);
+
+  // 4. Lock only for the actual insertion (to serialize against the aging
+  // thread deletes)
+  rte_spinlock_lock(&table->write_lock);
+
+  ret = rte_hash_add_key_data(table->hash_table, key, new_entry);
+  if (ret < 0) {
+    rte_mempool_put(table->flow_entry_pool, new_entry);
+    rte_spinlock_unlock(&table->write_lock);
+    return ret;
+  }
+
+  *out_entry = new_entry;
+  atomic_fetch_add_explicit(&table->created_flows, 1, memory_order_relaxed);
+  atomic_fetch_add_explicit(&table->active_flows, 1, memory_order_relaxed);
+
+  rte_spinlock_unlock(&table->write_lock);
+  return 0;
 }

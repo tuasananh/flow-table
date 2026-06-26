@@ -34,6 +34,9 @@ typedef struct flow_key {
  */
 flow_key_t extract_flow_key_from_mbuf(struct rte_mbuf* m);
 
+#define FLOW_STATE_ACTIVE 0
+#define FLOW_STATE_CLOSING 1
+
 /**
  * @struct flow_entry
  * @brief State tracking and telemetry data stored for a recorded network flow.
@@ -52,8 +55,8 @@ typedef struct flow_entry {
   uint8_t state;            // Flow status (e.g., Active, Closing)
   uint8_t padding;          // Padding for structure alignment
   uint64_t created_at_tsc;  // Timestamp when the flow was created (TSC cycles)
-  uint64_t updated_at_tsc;  // Timestamp of the last packet seen (TSC cycles)
-  _Atomic uint64_t pkt_count;        // Total packets processed in this flow
+  uint64_t last_seen_at_tsc;   // Timestamp of the last packet seen (TSC cycles)
+  _Atomic uint64_t pkt_count;  // Total packets processed in this flow
   _Atomic uint64_t byte_count;       // Total bytes processed in this flow
 } __rte_cache_aligned flow_entry_t;  // Aligned to cache to avoid false sharing
 

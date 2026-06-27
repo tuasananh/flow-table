@@ -1,3 +1,4 @@
+// NOLINTBEGIN(readability-magic-numbers)
 #include <assert.h>
 #include <generic/rte_cycles.h>
 #include <netinet/in.h>
@@ -309,6 +310,73 @@ static void test_flow_table_rcu_reclaim(void) {
   PASS();
 }
 
+static void test_flow_table_lookup_bulk(void) {
+  flow_table_t* table = flow_table_new(SOCKET_ID_ANY);
+  assert(table != NULL);
+
+  // Register worker thread 0
+  assert(flow_table_register_thread(table, 0) == 0);
+  flow_table_thread_online(table, 0);
+
+  // Create and insert 3 flow keys
+  flow_key_t keys_in[3];
+  flow_entry_t* entries_in[3];
+
+  for (int i = 0; i < 3; i++) {
+    memset(&keys_in[i], 0, sizeof(flow_key_t));
+    keys_in[i].src_ip = rte_cpu_to_be_32(RTE_IPV4(10, 0, 0, i + 1));
+    keys_in[i].dst_ip = rte_cpu_to_be_32(RTE_IPV4(20, 0, 0, i + 1));
+    keys_in[i].src_port = rte_cpu_to_be_16(1000 + i);
+    keys_in[i].dst_port = rte_cpu_to_be_16(80);
+    keys_in[i].protocol = IPPROTO_TCP;
+
+    assert(flow_table_add(table, &keys_in[i], 0, &entries_in[i]) == 0);
+  }
+
+  // Create batch array of 8 keys: 3 matching keys (indices 0, 2, 5) and 5
+  // misses
+  const flow_key_t* bulk_keys[8];
+  flow_key_t miss_keys[5];
+
+  for (int i = 0; i < 5; i++) {
+    memset(&miss_keys[i], 0, sizeof(flow_key_t));
+    miss_keys[i].src_ip = rte_cpu_to_be_32(RTE_IPV4(10, 99, 99, i + 1));
+    miss_keys[i].dst_ip = rte_cpu_to_be_32(RTE_IPV4(20, 99, 99, i + 1));
+    miss_keys[i].src_port = rte_cpu_to_be_16(5000 + i);
+    miss_keys[i].dst_port = rte_cpu_to_be_16(80);
+    miss_keys[i].protocol = IPPROTO_TCP;
+  }
+
+  bulk_keys[0] = &keys_in[0];
+  bulk_keys[1] = &miss_keys[0];
+  bulk_keys[2] = &keys_in[1];
+  bulk_keys[3] = &miss_keys[1];
+  bulk_keys[4] = &miss_keys[2];
+  bulk_keys[5] = &keys_in[2];
+  bulk_keys[6] = &miss_keys[3];
+  bulk_keys[7] = &miss_keys[4];
+
+  flow_entry_t* bulk_entries[8];
+  uint64_t hit_mask = 0;
+
+  int ret =
+      flow_table_lookup_bulk(table, bulk_keys, 8, &hit_mask, bulk_entries);
+  assert(ret >= 0);
+
+  // hit_mask should have bits 0, 2, 5 set (binary 100101 = 0x25)
+  assert(hit_mask == 0x25);
+
+  // Check matching pointers
+  assert(bulk_entries[0] == entries_in[0]);
+  assert(bulk_entries[2] == entries_in[1]);
+  assert(bulk_entries[5] == entries_in[2]);
+
+  flow_table_thread_offline(table, 0);
+  flow_table_unregister_thread(table, 0);
+  flow_table_free(table);
+  PASS();
+}
+
 int main(void) {
   // Initialize EAL in no-huge mode with core 0 and 1024MB allocated memory
   char* eal_args[] = {
@@ -341,6 +409,7 @@ int main(void) {
 
   test_flow_table_lifecycle();
   test_flow_table_rcu_reclaim();
+  test_flow_table_lookup_bulk();
 
   printf("\nAll flow_table tests PASSED!\n");
 
@@ -350,3 +419,4 @@ int main(void) {
 
   return 0;
 }
+// NOLINTEND(readability-magic-numbers)

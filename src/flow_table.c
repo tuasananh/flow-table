@@ -69,7 +69,6 @@ flow_key_t extract_flow_key_from_mbuf(struct rte_mbuf* m) {
 #define MEMPOOL_CACHE_SIZE 64
 #define FLOW_TIMEOUT_SEC 5
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static void free_flow_entry_cb(void* p, void* key_data) {
   struct rte_mempool* pool = (struct rte_mempool*)p;
   flow_entry_t* entry = (flow_entry_t*)key_data;

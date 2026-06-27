@@ -43,19 +43,20 @@ int dispatch_packet_burst(flow_table_t* table, struct rte_mbuf** pkts,
     return ret;
   }
 
-  // 3. Resolve targets (hits vs misses)
-  uint8_t target_workers[nb_pkts];
+  // 3. Resolve targets and enqueue in a single loop
+  uint16_t total_routed = 0;
+  uint16_t total_dropped = 0;
   uint64_t current_tsc = rte_get_tsc_cycles();
 
   for (uint16_t i = 0; i < nb_pkts; i++) {
+    uint8_t worker_id = 0;
     if (hit_mask & (1ULL << i)) {
       // Hit: retrieve target worker and update timestamp
       entries[i]->last_seen_at_tsc = current_tsc;
-      target_workers[i] = entries[i]->worker_id;
+      worker_id = entries[i]->worker_id;
     } else {
       // Miss: calculate target worker using Source IP % num_workers
       uint32_t src_ip_host = rte_be_to_cpu_32(keys[i].src_ip);
-      uint8_t worker_id = 0;
       if (unlikely(src_ip_host == 0)) {
         worker_id =
             (pkts[i]->hash.rss > 0) ? (pkts[i]->hash.rss % num_workers) : 0;
@@ -65,32 +66,16 @@ int dispatch_packet_burst(flow_table_t* table, struct rte_mbuf** pkts,
 
       ret = flow_table_add(table, &keys[i], worker_id, &entries[i]);
       if (ret == -EEXIST) {
-        target_workers[i] = entries[i]->worker_id;
-        // Don't have to update last_seen_at_tsc since we know it was updated at
-        // this point already
+        worker_id = entries[i]->worker_id;
       } else if (unlikely(ret < 0)) {
-        // If flow table insertion fails, mark target_workers[i] as invalid so
-        // we drop it
-        target_workers[i] = UINT8_MAX;
-      } else {
-        target_workers[i] = worker_id;
+        // If flow table insertion fails, drop the packet
+        rte_pktmbuf_free(pkts[i]);
+        total_dropped++;
+        continue;
       }
     }
-  }
 
-  // 4. Enqueue packets to target worker rings directly
-  uint16_t total_routed = 0;
-  uint16_t total_dropped = 0;
-
-  for (uint16_t i = 0; i < nb_pkts; i++) {
-    uint8_t w = target_workers[i];
-    if (unlikely(w == UINT8_MAX)) {
-      rte_pktmbuf_free(pkts[i]);
-      total_dropped++;
-      continue;
-    }
-
-    int err = rte_ring_enqueue(worker_rings[w], pkts[i]);
+    int err = rte_ring_enqueue(worker_rings[worker_id], pkts[i]);
     if (unlikely(err < 0)) {
       rte_pktmbuf_free(pkts[i]);
       total_dropped++;

@@ -1,0 +1,191 @@
+#include "worker.h"
+
+#include <asm-generic/errno-base.h>
+#include <generic/rte_pause.h>
+#include <netinet/in.h>
+#include <rte_branch_prediction.h>
+#include <rte_build_config.h>
+#include <rte_byteorder.h>
+#include <rte_cycles.h>
+#include <rte_errno.h>
+#include <rte_ethdev.h>
+#include <rte_lcore.h>
+#include <rte_malloc.h>
+#include <rte_mbuf.h>
+#include <rte_mbuf_core.h>
+#include <rte_ring.h>
+#include <rte_ring_core.h>
+#include <stdatomic.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "flow_table.h"
+
+#define HTTP_PORT 80
+#define HTTPS_PORT 443
+#define DNS_PORT 53
+
+worker_t* worker_new(uint8_t worker_id, unsigned int lcore_id,
+                     flow_table_t* flow_table, unsigned int ring_size,
+                     uint16_t tx_port_id) {
+  if (flow_table == NULL) {
+    rte_errno = EINVAL;
+    return NULL;
+  }
+
+  // Ring size must be a power of two
+  if (ring_size == 0 || (ring_size & (ring_size - 1)) != 0) {
+    rte_errno = EINVAL;
+    return NULL;
+  }
+
+  unsigned int socket_id = rte_lcore_to_socket_id(lcore_id);
+
+  worker_t* w = rte_zmalloc_socket("worker", sizeof(worker_t),
+                                   RTE_CACHE_LINE_SIZE, (int)socket_id);
+  if (w == NULL) {
+    return NULL;
+  }
+
+  if (!rte_eth_dev_is_valid_port(tx_port_id)) {
+    rte_free(w);
+    rte_errno = ENODEV;
+    return NULL;
+  }
+
+  w->worker_id = worker_id;
+  w->lcore_id = lcore_id;
+  w->socket_id = socket_id;
+  w->flow_table = flow_table;
+  w->tx_port_id = tx_port_id;
+  atomic_init(&w->should_stop, false);
+
+  // Generate unique name for the SPSC ring to avoid collisions
+  char ring_name[RTE_RING_NAMESIZE];
+  (void)snprintf(ring_name, sizeof(ring_name), "wrk_ring_%u", worker_id);
+
+  // Create single-producer, single-consumer ring
+  w->rx_ring = rte_ring_create(ring_name, ring_size, (int)socket_id,
+                               RING_F_SP_ENQ | RING_F_SC_DEQ);
+  if (w->rx_ring == NULL) {
+    rte_free(w);
+    return NULL;
+  }
+
+  // Register worker thread with RCU QSBR context
+  int ret = flow_table_register_thread(flow_table, worker_id);
+  if (ret < 0) {
+    rte_ring_free(w->rx_ring);
+    rte_free(w);
+    return NULL;
+  }
+  w->rcu_thread_id = worker_id;
+
+  return w;
+}
+
+void worker_free(worker_t* worker) {
+  if (worker == NULL) {
+    return;
+  }
+
+  // Unregister thread from RCU QSBR
+  if (worker->flow_table != NULL) {
+    (void)flow_table_unregister_thread(worker->flow_table,
+                                       worker->rcu_thread_id);
+  }
+
+  // Free ring buffer
+  if (worker->rx_ring != NULL) {
+    rte_ring_free(worker->rx_ring);
+  }
+
+  // Free context
+  rte_free(worker);
+}
+
+static inline void classify_traffic(worker_t* worker, flow_key_t* key) {
+  // Classify traffic
+  if (key->protocol == IPPROTO_TCP) {
+    worker->stats.traffic[TRAFFIC_TCP]++;
+    uint16_t dst_port = rte_be_to_cpu_16(key->dst_port);
+    if (dst_port == HTTP_PORT) {
+      worker->stats.traffic[TRAFFIC_HTTP]++;
+    } else if (dst_port == HTTPS_PORT) {
+      worker->stats.traffic[TRAFFIC_HTTPS]++;
+    }
+  } else if (key->protocol == IPPROTO_UDP) {
+    worker->stats.traffic[TRAFFIC_UDP]++;
+    uint16_t dst_port = rte_be_to_cpu_16(key->dst_port);
+    if (dst_port == DNS_PORT) {
+      worker->stats.traffic[TRAFFIC_DNS]++;
+    }
+  } else {
+    worker->stats.traffic[TRAFFIC_OTHER]++;
+  }
+}
+
+int worker_process_loop(void* arg) {
+  worker_t* worker = (worker_t*)arg;
+  if (worker == NULL) {
+    return -1;
+  }
+
+  flow_table_thread_online(worker->flow_table, worker->rcu_thread_id);
+
+  const uint32_t BURST_SIZE = 32;
+  struct rte_mbuf* bufs[BURST_SIZE];
+
+  while (!atomic_load_explicit(&worker->should_stop, memory_order_relaxed)) {
+    // Dequeue a burst of packets from SPSC ring
+    unsigned int nb_rx =
+        rte_ring_dequeue_burst(worker->rx_ring, (void**)bufs, BURST_SIZE, NULL);
+
+    if (nb_rx == 0) {
+      // Report quiescent state to RCU when idle to allow reclamation
+      flow_table_quiescent_state(worker->flow_table, worker->rcu_thread_id);
+      rte_pause();
+      continue;
+    }
+
+    worker->stats.received_packets += nb_rx;
+
+    for (unsigned int i = 0; i < nb_rx; i++) {
+      struct rte_mbuf* m = bufs[i];
+      worker->stats.total_bytes += m->pkt_len;
+
+      // Extract 5-tuple flow key for classification and SPI rule matching
+      flow_key_t key = extract_flow_key_from_mbuf(m);
+
+      classify_traffic(worker, &key);
+
+      // Default action: FORWARD (send packet to the configured TX port)
+      worker->stats.forwarded_packets++;
+      uint16_t sent = rte_eth_tx_burst(worker->tx_port_id, 0, &m, 1);
+      if (unlikely(sent < 1)) {
+        worker->stats.tx_queue_dropped_packets++;
+        rte_pktmbuf_free(m);
+      }
+    }
+
+    // Report quiescent state to RCU after completing a burst
+    flow_table_quiescent_state(worker->flow_table, worker->rcu_thread_id);
+  }
+
+  flow_table_thread_offline(worker->flow_table, worker->rcu_thread_id);
+
+  return 0;
+}
+
+void worker_get_stats(const worker_t* worker, worker_stats_t* out_stats) {
+  if (worker != NULL && out_stats != NULL) {
+    memcpy(out_stats, &worker->stats, sizeof(worker_stats_t));
+  }
+}
+
+void worker_clear_stats(worker_t* worker) {
+  if (worker != NULL) {
+    memset(&worker->stats, 0, sizeof(worker_stats_t));
+  }
+}

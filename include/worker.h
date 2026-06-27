@@ -1,0 +1,112 @@
+#ifndef WORKER_H
+#define WORKER_H
+
+#include <rte_common.h>
+#include <rte_ring.h>
+#include <rte_ring_core.h>
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "flow_table.h"
+
+typedef enum {
+  TRAFFIC_HTTP = 0,
+  TRAFFIC_HTTPS,
+  TRAFFIC_DNS,
+  TRAFFIC_TCP,
+  TRAFFIC_UDP,
+  TRAFFIC_OTHER,
+  TRAFFIC_TYPE_COUNT
+} traffic_type_t;
+
+/**
+ * @struct worker_stats
+ * @brief Thread-local statistics counters for a worker.
+ *
+ * Aligned to the cache line size to prevent false sharing when multiple cores
+ * are active and telemetry metrics are queried by the master core.
+ */
+typedef struct worker_stats {
+  uint64_t received_packets;          // Total packets dequeued from the ring buffer
+  uint64_t forwarded_packets;         // Total packets forwarded successfully
+  uint64_t rule_dropped_packets;      // Total packets dropped by SPI rules
+  uint64_t ring_full_dropped_packets; // Total packets dropped because SPSC ring was full
+  uint64_t tx_queue_dropped_packets;  // Total packets dropped because NIC TX queue was full
+  uint64_t total_bytes;               // Total bytes processed
+
+  // Application-level protocol packet counters
+  uint64_t traffic[TRAFFIC_TYPE_COUNT];
+} __rte_cache_aligned worker_stats_t;
+
+/**
+ * @struct worker
+ * @brief Structure encapsulating the configuration and state of a worker
+ * lcore.
+ */
+typedef struct worker {
+  uint8_t worker_id;       // Numerical worker index (0 to N-1)
+  unsigned int lcore_id;   // Assigned DPDK logical core ID
+  unsigned int socket_id;  // NUMA socket ID where the lcore resides
+  uint16_t tx_port_id;     // Assigned TX port ID
+
+  struct rte_ring* rx_ring;    // SPSC ring buffer for receiving packet from RX
+  flow_table_t* flow_table;    // Reference to the shared flow table
+  unsigned int rcu_thread_id;  // The registered RCU QSBR thread index
+
+  _Atomic bool should_stop;  // Thread state indicator
+
+  // Cache-aligned thread-local statistics
+  worker_stats_t stats;
+} worker_t;
+
+/**
+ * @brief Create and initialize a new worker context.
+ *
+ * This is NUMA-aware. It will dynamically query the socket ID of the designated
+ * lcore_id and allocate the SPSC ring buffer on that local NUMA socket.
+ *
+ * @param worker_id The designated index of the worker.
+ * @param lcore_id The target logical core ID to pin the worker thread.
+ * @param flow_table Pointer to the shared flow table instance.
+ * @param ring_size Size of the SPSC packet ring (must be a power of 2).
+ * @param tx_port_id The assigned TX port ID.
+ * @return Pointer to the allocated worker context, or NULL on failure.
+ */
+worker_t* worker_new(uint8_t worker_id, unsigned int lcore_id,
+                     flow_table_t* flow_table, unsigned int ring_size,
+                     uint16_t tx_port_id);
+
+/**
+ * @brief Safely release the worker context and its ring buffer resources.
+ *
+ * @param worker Pointer to the worker instance.
+ */
+void worker_free(worker_t* worker);
+
+/**
+ * @brief The entrypoint function to run on the remote lcore.
+ *
+ * Wraps the worker's processing loop. It should be passed to
+ * rte_eal_remote_launch.
+ *
+ * @param arg Pointer to the worker_t context.
+ * @return 0 on successful thread termination.
+ */
+int worker_process_loop(void* arg);
+
+/**
+ * @brief Retrieve a snapshot of the worker's local statistics.
+ *
+ * @param worker Pointer to the worker instance.
+ * @param out_stats Pointer to the structure to write stats to.
+ */
+void worker_get_stats(const worker_t* worker, worker_stats_t* out_stats);
+
+/**
+ * @brief Reset the worker's statistics counters to 0.
+ *
+ * @param worker Pointer to the worker instance.
+ */
+void worker_clear_stats(worker_t* worker);
+
+#endif /* WORKER_H */

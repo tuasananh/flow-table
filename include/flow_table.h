@@ -17,12 +17,18 @@
  * All IP addresses and ports are stored in Network Byte Order.
  */
 typedef struct flow_key {
-  rte_be32_t src_ip;    // Source IP address - 4 bytes
-  rte_be32_t dst_ip;    // Destination IP address - 4 bytes
-  rte_be16_t src_port;  // Source L4 port - 2 bytes
-  rte_be16_t dst_port;  // Destination L4 port - 2 bytes
-  uint8_t protocol;     // L4 IP Protocol ID - 1 byte
-  uint8_t padding[3];   // Explicit padding to ensure 16-byte structure size
+  /** Source IP address */
+  rte_be32_t src_ip;
+  /** Destination IP address */
+  rte_be32_t dst_ip;
+  /** Source L4 port */
+  rte_be16_t src_port;
+  /** Destination L4 port */
+  rte_be16_t dst_port;
+  /** L4 IP Protocol ID */
+  uint8_t protocol;
+  /** Explicit padding to ensure 16-byte structure size and alignment */
+  uint8_t padding[3];
 } flow_key_t;
 
 /**
@@ -49,18 +55,30 @@ flow_key_t extract_flow_key_from_mbuf(struct rte_mbuf* m);
  * cores using atomic instructions.
  */
 typedef struct flow_entry {
-  rte_be32_t src_ip;        // Source IP address
-  rte_be32_t dst_ip;        // Destination IP address
-  rte_be16_t src_port;      // Source L4 port
-  rte_be16_t dst_port;      // Destination L4 port
-  uint8_t protocol;         // L4 Protocol ID
-  uint8_t worker_id;        // Pinned Worker thread index for Flow Affinity
-  uint8_t state;            // Flow status (e.g., Active, Closing)
-  uint8_t padding;          // Padding for structure alignment
-  uint64_t created_at_tsc;  // Timestamp when the flow was created (TSC cycles)
-  uint64_t last_seen_at_tsc;   // Timestamp of the last packet seen (TSC cycles)
-  _Atomic uint64_t pkt_count;  // Total packets processed in this flow
-  _Atomic uint64_t byte_count;       // Total bytes processed in this flow
+  /** Source IP address */
+  rte_be32_t src_ip;
+  /** Destination IP address */
+  rte_be32_t dst_ip;
+  /** Source L4 port */
+  rte_be16_t src_port;
+  /** Destination L4 port */
+  rte_be16_t dst_port;
+  /** L4 IP Protocol ID */
+  uint8_t protocol;
+  /** Pinned Worker thread index for Flow Affinity */
+  uint8_t worker_id;
+  /** Flow status state (e.g., FLOW_STATE_ACTIVE) */
+  uint8_t state;
+  /** Padding for structure alignment and cache boundary */
+  uint8_t padding;
+  /** Timestamp when the flow was created (TSC cycles) */
+  uint64_t created_at_tsc;
+  /** Timestamp of the last packet seen (TSC cycles) */
+  uint64_t last_seen_at_tsc;
+  /** Total packets processed in this flow (Atomic) */
+  _Atomic uint64_t pkt_count;
+  /** Total bytes processed in this flow (Atomic) */
+  _Atomic uint64_t byte_count;
 } __rte_cache_aligned flow_entry_t;  // Aligned to cache to avoid false sharing
 
 /**
@@ -68,10 +86,14 @@ typedef struct flow_entry {
  * @brief Aggregated operational statistics for a flow table instance.
  */
 typedef struct flow_table_stats {
-  uint64_t active_flows;   // Number of flows currently active in the table
-  uint64_t created_flows;  // Total flows created since table instantiation
-  uint64_t deleted_flows;  // Total flows deleted (manual + timed out)
-  uint64_t timeout_flows;  // Total flows deleted due to timeout/aging
+  /** Number of flows currently active in the table */
+  uint64_t active_flows;
+  /** Total flows created since table instantiation */
+  uint64_t created_flows;
+  /** Total flows deleted (manual + timed out) */
+  uint64_t deleted_flows;
+  /** Total flows deleted due to timeout/aging */
+  uint64_t timeout_flows;
 } flow_table_stats_t;
 
 /**
@@ -81,16 +103,23 @@ typedef struct flow_table_stats {
  * is kept hidden to enforce encapsulation.
  */
 struct flow_table {
+  /** Backing DPDK hash table index */
   struct rte_hash* hash_table;
+  /** Mempool for allocating flow_entry_t blocks */
   struct rte_mempool* flow_entry_pool;
-  struct rte_rcu_qsbr* rcu_qsbr;  // RCU context for lock-free reclamation
+  /** RCU context for lock-free reclamation of deleted entries */
+  struct rte_rcu_qsbr* rcu_qsbr;
 
-  uint64_t timeout_cycles;    // Timeout threshold as CPU cycles
+  /** Timeout threshold in CPU TSC cycles */
+  uint64_t timeout_cycles;
 
-  // Statistics
+  /** Number of flows currently active in the table (Atomic) */
   _Atomic uint64_t active_flows;
+  /** Total flows created since instantiation (Atomic) */
   _Atomic uint64_t created_flows;
+  /** Total flows deleted (Atomic) */
   _Atomic uint64_t deleted_flows;
+  /** Total flows deleted due to timeout/aging (Atomic) */
   _Atomic uint64_t timeout_flows;
 };
 
@@ -224,13 +253,15 @@ int flow_table_get_stats(flow_table_t* table, flow_table_stats_t* stats);
 int flow_table_aging_cleanup(flow_table_t* table);
 
 /**
- * @brief Register a thread to report its quiescent state on a Flow Table's RCU context.
+ * @brief Register a thread to report its quiescent state on a Flow Table's RCU
+ * context.
  *
  * @param table Pointer to the flow table instance.
  * @param thread_id Thread index between 0 and max_threads - 1.
  * @return 0 on success, negative error code on failure.
  */
-static inline int flow_table_register_thread(flow_table_t* table, unsigned int thread_id) {
+static inline int flow_table_register_thread(flow_table_t* table,
+                                             unsigned int thread_id) {
   return rte_rcu_qsbr_thread_register(table->rcu_qsbr, thread_id);
 }
 
@@ -241,7 +272,8 @@ static inline int flow_table_register_thread(flow_table_t* table, unsigned int t
  * @param thread_id Thread index to unregister.
  * @return 0 on success, negative error code on failure.
  */
-static inline int flow_table_unregister_thread(flow_table_t* table, unsigned int thread_id) {
+static inline int flow_table_unregister_thread(flow_table_t* table,
+                                               unsigned int thread_id) {
   return rte_rcu_qsbr_thread_unregister(table->rcu_qsbr, thread_id);
 }
 
@@ -251,7 +283,8 @@ static inline int flow_table_unregister_thread(flow_table_t* table, unsigned int
  * @param table Pointer to the flow table instance.
  * @param thread_id Thread index to set online.
  */
-static inline void flow_table_thread_online(flow_table_t* table, unsigned int thread_id) {
+static inline void flow_table_thread_online(flow_table_t* table,
+                                            unsigned int thread_id) {
   rte_rcu_qsbr_thread_online(table->rcu_qsbr, thread_id);
 }
 
@@ -261,7 +294,8 @@ static inline void flow_table_thread_online(flow_table_t* table, unsigned int th
  * @param table Pointer to the flow table instance.
  * @param thread_id Thread index to set offline.
  */
-static inline void flow_table_thread_offline(flow_table_t* table, unsigned int thread_id) {
+static inline void flow_table_thread_offline(flow_table_t* table,
+                                             unsigned int thread_id) {
   rte_rcu_qsbr_thread_offline(table->rcu_qsbr, thread_id);
 }
 
@@ -271,7 +305,8 @@ static inline void flow_table_thread_offline(flow_table_t* table, unsigned int t
  * @param table Pointer to the flow table instance.
  * @param thread_id Thread index reporting the quiescent state.
  */
-static inline void flow_table_quiescent_state(flow_table_t* table, unsigned int thread_id) {
+static inline void flow_table_quiescent_state(flow_table_t* table,
+                                              unsigned int thread_id) {
   rte_rcu_qsbr_quiescent(table->rcu_qsbr, thread_id);
 }
 

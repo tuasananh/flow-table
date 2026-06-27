@@ -44,8 +44,6 @@ typedef struct worker_stats {
   uint64_t forwarded_packets;
   /** Total packets dropped by the SPI rules engine */
   uint64_t rule_dropped_packets;
-  /** Total packets dropped because SPSC ring was full */
-  uint64_t ring_full_dropped_packets;
 
   /** Total packets dropped because NIC TX hardware queue was full */
   uint64_t tx_queue_dropped_packets;

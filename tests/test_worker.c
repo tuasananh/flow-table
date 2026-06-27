@@ -44,7 +44,6 @@ static void verify_worker_initial_stats(const worker_t* worker) {
   assert(stats.received_packets == 0);
   assert(stats.forwarded_packets == 0);
   assert(stats.rule_dropped_packets == 0);
-  assert(stats.ring_full_dropped_packets == 0);
   assert(stats.tx_queue_dropped_packets == 0);
   assert(stats.total_bytes == 0);
 }

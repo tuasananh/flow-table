@@ -1,44 +1,53 @@
-#include "flow_table.h"
-#include "test_common.h"
 #include <assert.h>
+#include <generic/rte_cycles.h>
 #include <netinet/in.h>
 #include <rte_byteorder.h>
 #include <rte_eal.h>
 #include <rte_ether.h>
 #include <rte_ip4.h>
+#include <rte_lcore.h>
 #include <rte_mbuf.h>
+#include <rte_mbuf_core.h>
+#include <rte_memory.h>
+#include <rte_mempool.h>
 #include <rte_tcp.h>
 #include <rte_udp.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
+#include "flow_table.h"
+#include "test_common.h"
+
 // Helper to check if flow_key_t is completely zeroed (indicates
 // invalid/unparsed packet)
-static int is_key_zero(const flow_key_t *key) {
-  const uint8_t *p = (const uint8_t *)key;
+static int is_key_zero(const flow_key_t* key) {
+  const uint8_t* p = (const uint8_t*)key;
   for (size_t i = 0; i < sizeof(flow_key_t); i++) {
-    if (p[i] != 0)
+    if (p[i] != 0) {
       return 0;
+    }
   }
   return 1;
 }
 
 // Test case 1: Standard TCP packet
-void test_extract_tcp(struct rte_mempool *pool) {
-  struct rte_mbuf *m = rte_pktmbuf_alloc(pool);
+static void test_extract_tcp(struct rte_mempool* pool) {
+  struct rte_mbuf* m = rte_pktmbuf_alloc(pool);
   assert(m != NULL);
 
-  struct rte_ether_hdr *eth = (struct rte_ether_hdr *)rte_pktmbuf_append(
+  struct rte_ether_hdr* eth = (struct rte_ether_hdr*)rte_pktmbuf_append(
       m, sizeof(struct rte_ether_hdr));
-  struct rte_ipv4_hdr *ip =
-      (struct rte_ipv4_hdr *)rte_pktmbuf_append(m, sizeof(struct rte_ipv4_hdr));
-  struct rte_tcp_hdr *tcp =
-      (struct rte_tcp_hdr *)rte_pktmbuf_append(m, sizeof(struct rte_tcp_hdr));
+  struct rte_ipv4_hdr* ip =
+      (struct rte_ipv4_hdr*)rte_pktmbuf_append(m, sizeof(struct rte_ipv4_hdr));
+  struct rte_tcp_hdr* tcp =
+      (struct rte_tcp_hdr*)rte_pktmbuf_append(m, sizeof(struct rte_tcp_hdr));
   assert(eth != NULL && ip != NULL && tcp != NULL);
 
   eth->ether_type = rte_cpu_to_be_16(RTE_ETHER_TYPE_IPV4);
 
-  ip->version_ihl = (4 << 4) | 5; // IPv4, 20-byte header
+  const uint8_t ihl_5 = 5;
+  ip->version_ihl = (4 << 4) | ihl_5;  // IPv4, 20-byte header
   ip->src_addr = rte_cpu_to_be_32(RTE_IPV4(192, 168, 1, 10));
   ip->dst_addr = rte_cpu_to_be_32(RTE_IPV4(10, 0, 0, 20));
   ip->next_proto_id = IPPROTO_TCP;
@@ -60,21 +69,22 @@ void test_extract_tcp(struct rte_mempool *pool) {
 }
 
 // Test case 2: Standard UDP packet
-void test_extract_udp(struct rte_mempool *pool) {
-  struct rte_mbuf *m = rte_pktmbuf_alloc(pool);
+static void test_extract_udp(struct rte_mempool* pool) {
+  struct rte_mbuf* m = rte_pktmbuf_alloc(pool);
   assert(m != NULL);
 
-  struct rte_ether_hdr *eth = (struct rte_ether_hdr *)rte_pktmbuf_append(
+  struct rte_ether_hdr* eth = (struct rte_ether_hdr*)rte_pktmbuf_append(
       m, sizeof(struct rte_ether_hdr));
-  struct rte_ipv4_hdr *ip =
-      (struct rte_ipv4_hdr *)rte_pktmbuf_append(m, sizeof(struct rte_ipv4_hdr));
-  struct rte_udp_hdr *udp =
-      (struct rte_udp_hdr *)rte_pktmbuf_append(m, sizeof(struct rte_udp_hdr));
+  struct rte_ipv4_hdr* ip =
+      (struct rte_ipv4_hdr*)rte_pktmbuf_append(m, sizeof(struct rte_ipv4_hdr));
+  struct rte_udp_hdr* udp =
+      (struct rte_udp_hdr*)rte_pktmbuf_append(m, sizeof(struct rte_udp_hdr));
   assert(eth != NULL && ip != NULL && udp != NULL);
 
   eth->ether_type = rte_cpu_to_be_16(RTE_ETHER_TYPE_IPV4);
 
-  ip->version_ihl = (4 << 4) | 5; // IPv4, 20-byte header
+  const uint8_t ihl_5 = 5;
+  ip->version_ihl = (4 << 4) | ihl_5;  // IPv4, 20-byte header
   ip->src_addr = rte_cpu_to_be_32(RTE_IPV4(172, 16, 0, 1));
   ip->dst_addr = rte_cpu_to_be_32(RTE_IPV4(8, 8, 8, 8));
   ip->next_proto_id = IPPROTO_UDP;
@@ -96,21 +106,23 @@ void test_extract_udp(struct rte_mempool *pool) {
 }
 
 // Test case 3: Other IP protocol (e.g., ICMP)
-void test_extract_icmp(struct rte_mempool *pool) {
-  struct rte_mbuf *m = rte_pktmbuf_alloc(pool);
+static void test_extract_icmp(struct rte_mempool* pool) {
+  struct rte_mbuf* m = rte_pktmbuf_alloc(pool);
   assert(m != NULL);
 
-  struct rte_ether_hdr *eth = (struct rte_ether_hdr *)rte_pktmbuf_append(
+  struct rte_ether_hdr* eth = (struct rte_ether_hdr*)rte_pktmbuf_append(
       m, sizeof(struct rte_ether_hdr));
-  struct rte_ipv4_hdr *ip =
-      (struct rte_ipv4_hdr *)rte_pktmbuf_append(m, sizeof(struct rte_ipv4_hdr));
+  struct rte_ipv4_hdr* ip =
+      (struct rte_ipv4_hdr*)rte_pktmbuf_append(m, sizeof(struct rte_ipv4_hdr));
   // Append some payload bytes to act as ICMP header
-  void *payload = rte_pktmbuf_append(m, 8);
+  const uint16_t payload_len = 8;
+  void* payload = rte_pktmbuf_append(m, payload_len);
   assert(eth != NULL && ip != NULL && payload != NULL);
 
   eth->ether_type = rte_cpu_to_be_16(RTE_ETHER_TYPE_IPV4);
 
-  ip->version_ihl = (4 << 4) | 5;
+  const uint8_t ihl_5 = 5;
+  ip->version_ihl = (4 << 4) | ihl_5;
   ip->src_addr = rte_cpu_to_be_32(RTE_IPV4(10, 10, 10, 10));
   ip->dst_addr = rte_cpu_to_be_32(RTE_IPV4(20, 20, 20, 20));
   ip->next_proto_id = IPPROTO_ICMP;
@@ -131,14 +143,15 @@ void test_extract_icmp(struct rte_mempool *pool) {
 }
 
 // Test case 4: Non-IPv4 packet (e.g., ARP)
-void test_extract_arp(struct rte_mempool *pool) {
-  struct rte_mbuf *m = rte_pktmbuf_alloc(pool);
+static void test_extract_arp(struct rte_mempool* pool) {
+  struct rte_mbuf* m = rte_pktmbuf_alloc(pool);
   assert(m != NULL);
 
-  struct rte_ether_hdr *eth = (struct rte_ether_hdr *)rte_pktmbuf_append(
+  struct rte_ether_hdr* eth = (struct rte_ether_hdr*)rte_pktmbuf_append(
       m, sizeof(struct rte_ether_hdr));
   // Append dummy ARP payload
-  void *arp = rte_pktmbuf_append(m, 28);
+  const uint16_t arp_payload_len = 28;
+  void* arp = rte_pktmbuf_append(m, arp_payload_len);
   assert(eth != NULL && arp != NULL);
 
   eth->ether_type = rte_cpu_to_be_16(RTE_ETHER_TYPE_ARP);
@@ -153,22 +166,23 @@ void test_extract_arp(struct rte_mempool *pool) {
 }
 
 // Test case 5: IPv4 with Options (Variable IHL)
-void test_extract_tcp_with_options(struct rte_mempool *pool) {
-  struct rte_mbuf *m = rte_pktmbuf_alloc(pool);
+static void test_extract_tcp_with_options(struct rte_mempool* pool) {
+  struct rte_mbuf* m = rte_pktmbuf_alloc(pool);
   assert(m != NULL);
 
-  struct rte_ether_hdr *eth = (struct rte_ether_hdr *)rte_pktmbuf_append(
+  struct rte_ether_hdr* eth = (struct rte_ether_hdr*)rte_pktmbuf_append(
       m, sizeof(struct rte_ether_hdr));
   // IPv4 Header with 4 additional bytes of options (IHL = 6 -> 24 bytes)
-  struct rte_ipv4_hdr *ip = (struct rte_ipv4_hdr *)rte_pktmbuf_append(
+  struct rte_ipv4_hdr* ip = (struct rte_ipv4_hdr*)rte_pktmbuf_append(
       m, sizeof(struct rte_ipv4_hdr) + 4);
-  struct rte_tcp_hdr *tcp =
-      (struct rte_tcp_hdr *)rte_pktmbuf_append(m, sizeof(struct rte_tcp_hdr));
+  struct rte_tcp_hdr* tcp =
+      (struct rte_tcp_hdr*)rte_pktmbuf_append(m, sizeof(struct rte_tcp_hdr));
   assert(eth != NULL && ip != NULL && tcp != NULL);
 
   eth->ether_type = rte_cpu_to_be_16(RTE_ETHER_TYPE_IPV4);
 
-  ip->version_ihl = (4 << 4) | 6; // IPv4, 24-byte header (including options)
+  const uint8_t ihl_6 = 6;
+  ip->version_ihl = (4 << 4) | ihl_6;  // IPv4, 24-byte header (options)
   ip->src_addr = rte_cpu_to_be_32(RTE_IPV4(192, 168, 2, 50));
   ip->dst_addr = rte_cpu_to_be_32(RTE_IPV4(10, 0, 0, 5));
   ip->next_proto_id = IPPROTO_TCP;
@@ -189,7 +203,7 @@ void test_extract_tcp_with_options(struct rte_mempool *pool) {
   PASS();
 }
 
-void test_flow_table_lifecycle(void) {
+static void test_flow_table_lifecycle(void) {
   flow_table_t* table = flow_table_new(SOCKET_ID_ANY);
   assert(table != NULL);
 
@@ -230,7 +244,7 @@ void test_flow_table_lifecycle(void) {
   PASS();
 }
 
-void test_flow_table_rcu_reclaim(void) {
+static void test_flow_table_rcu_reclaim(void) {
   flow_table_t* table = flow_table_new(SOCKET_ID_ANY);
   assert(table != NULL);
 
@@ -250,13 +264,16 @@ void test_flow_table_rcu_reclaim(void) {
 
   flow_entry_t* entry = NULL;
   assert(flow_table_add(table, &key, 0, &entry) == 0);
-  
-  unsigned int after_add_avail = rte_mempool_avail_count(table->flow_entry_pool);
+
+  unsigned int after_add_avail =
+      rte_mempool_avail_count(table->flow_entry_pool);
   assert(after_add_avail == init_avail - 1);
 
   // Simulate timeout by backdating last_seen_at_tsc
   uint64_t tsc_hz = rte_get_tsc_hz();
-  entry->last_seen_at_tsc = rte_get_tsc_cycles() - (10 * tsc_hz);
+  const uint64_t entry_live_for_seconds = 10;
+  entry->last_seen_at_tsc =
+      rte_get_tsc_cycles() - (entry_live_for_seconds * tsc_hz);
 
   // Run aging. This will delete the key from the hash table and queue to RCU.
   assert(flow_table_aging_cleanup(table) == 0);
@@ -265,9 +282,10 @@ void test_flow_table_rcu_reclaim(void) {
   flow_entry_t* found = NULL;
   assert(flow_table_lookup(table, &key, &found) < 0);
 
-  // Verification: since threads 0 and 1 are online and haven't reported quiescent state yet,
-  // the entry must NOT be reclaimed/freed to the mempool.
-  unsigned int after_aging_avail = rte_mempool_avail_count(table->flow_entry_pool);
+  // Verification: since threads 0 and 1 are online and haven't reported
+  // quiescent state yet, the entry must NOT be reclaimed/freed to the mempool.
+  unsigned int after_aging_avail =
+      rte_mempool_avail_count(table->flow_entry_pool);
   assert(after_aging_avail == after_add_avail);
 
   // Thread 0 reports quiescent state
@@ -279,7 +297,7 @@ void test_flow_table_rcu_reclaim(void) {
   // Thread 1 reports quiescent state
   flow_table_quiescent_state(table, 1);
   assert(flow_table_aging_cleanup(table) == 0);
-  
+
   // Now it must be reclaimed! Avail count should go back to init_avail.
   assert(rte_mempool_avail_count(table->flow_entry_pool) == init_avail);
 
@@ -293,18 +311,23 @@ void test_flow_table_rcu_reclaim(void) {
 
 int main(void) {
   // Initialize EAL in no-huge mode with core 0 and 1024MB allocated memory
-  char *eal_args[] = {"test_flow_table", "-l", "0", "--no-huge", "-m", "1024", NULL};
-  int ret = rte_eal_init(6, eal_args);
+  char* eal_args[] = {
+      "test_flow_table", "-l", "0", "--no-huge", "-m", "1024", NULL};
+  const int argc = 6;
+  int ret = rte_eal_init(argc, eal_args);
   if (ret < 0) {
-    fprintf(stderr, "Failed to initialize EAL\n");
+    (void)fprintf(stderr, "Failed to initialize EAL\n");
     return 1;
   }
 
+  const unsigned int mempool_size = 1024;
+  const unsigned int cache_size = 128;
   // Create a packet mbuf pool
-  struct rte_mempool *pool = rte_pktmbuf_pool_create(
-      "test_pool", 1024, 128, 0, RTE_MBUF_DEFAULT_BUF_SIZE, rte_socket_id());
+  struct rte_mempool* pool =
+      rte_pktmbuf_pool_create("test_pool", mempool_size, cache_size, 0,
+                              RTE_MBUF_DEFAULT_BUF_SIZE, (int)rte_socket_id());
   if (pool == NULL) {
-    fprintf(stderr, "Failed to create mbuf pool\n");
+    (void)fprintf(stderr, "Failed to create mbuf pool\n");
     return 1;
   }
 
@@ -315,7 +338,7 @@ int main(void) {
   test_extract_icmp(pool);
   test_extract_arp(pool);
   test_extract_tcp_with_options(pool);
-  
+
   test_flow_table_lifecycle();
   test_flow_table_rcu_reclaim();
 

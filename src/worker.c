@@ -1,6 +1,7 @@
 #include "worker.h"
 
 #include <asm-generic/errno-base.h>
+#include <generic/rte_byteorder.h>
 #include <generic/rte_pause.h>
 #include <netinet/in.h>
 #include <rte_branch_prediction.h>
@@ -22,9 +23,9 @@
 
 #include "flow_table.h"
 
-#define HTTP_PORT 80
-#define HTTPS_PORT 443
-#define DNS_PORT 53
+#define HTTP_PORT_BE RTE_BE16(80)
+#define HTTPS_PORT_BE RTE_BE16(443)
+#define DNS_PORT_BE RTE_BE16(53)
 
 worker_t* worker_new(uint8_t worker_id, unsigned int lcore_id,
                      flow_table_t* flow_table, unsigned int ring_size,
@@ -78,6 +79,7 @@ worker_t* worker_new(uint8_t worker_id, unsigned int lcore_id,
   if (ret < 0) {
     rte_ring_free(w->rx_ring);
     rte_free(w);
+    rte_errno = -ret;
     return NULL;
   }
   w->rcu_thread_id = worker_id;
@@ -109,16 +111,14 @@ static inline void classify_traffic(worker_t* worker, flow_key_t* key) {
   // Classify traffic
   if (key->protocol == IPPROTO_TCP) {
     worker->stats.traffic[TRAFFIC_TCP]++;
-    uint16_t dst_port = rte_be_to_cpu_16(key->dst_port);
-    if (dst_port == HTTP_PORT) {
+    if (key->dst_port == HTTP_PORT_BE) {
       worker->stats.traffic[TRAFFIC_HTTP]++;
-    } else if (dst_port == HTTPS_PORT) {
+    } else if (key->dst_port == HTTPS_PORT_BE) {
       worker->stats.traffic[TRAFFIC_HTTPS]++;
     }
   } else if (key->protocol == IPPROTO_UDP) {
     worker->stats.traffic[TRAFFIC_UDP]++;
-    uint16_t dst_port = rte_be_to_cpu_16(key->dst_port);
-    if (dst_port == DNS_PORT) {
+    if (key->dst_port == DNS_PORT_BE) {
       worker->stats.traffic[TRAFFIC_DNS]++;
     }
   } else {
@@ -151,6 +151,9 @@ int worker_process_loop(void* arg) {
 
     worker->stats.received_packets += nb_rx;
 
+    struct rte_mbuf* tx_bufs[BURST_SIZE];
+    unsigned int tx_count = 0;
+
     for (unsigned int i = 0; i < nb_rx; i++) {
       struct rte_mbuf* m = bufs[i];
       worker->stats.total_bytes += m->pkt_len;
@@ -160,12 +163,20 @@ int worker_process_loop(void* arg) {
 
       classify_traffic(worker, &key);
 
-      // Default action: FORWARD (send packet to the configured TX port)
-      worker->stats.forwarded_packets++;
-      uint16_t sent = rte_eth_tx_burst(worker->tx_port_id, 0, &m, 1);
-      if (unlikely(sent < 1)) {
-        worker->stats.tx_queue_dropped_packets++;
-        rte_pktmbuf_free(m);
+      // Default action: FORWARD (collect in burst array)
+      tx_bufs[tx_count++] = m;
+    }
+
+    if (likely(tx_count > 0)) {
+      uint16_t sent =
+          rte_eth_tx_burst(worker->tx_port_id, 0, tx_bufs, tx_count);
+      worker->stats.forwarded_packets += sent;
+      if (unlikely(sent < tx_count)) {
+        unsigned int dropped = tx_count - sent;
+        worker->stats.tx_queue_dropped_packets += dropped;
+        for (unsigned int i = sent; i < tx_count; i++) {
+          rte_pktmbuf_free(tx_bufs[i]);
+        }
       }
     }
 

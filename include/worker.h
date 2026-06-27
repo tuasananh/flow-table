@@ -9,13 +9,24 @@
 
 #include "flow_table.h"
 
+/**
+ * @enum traffic_type
+ * @brief Enumeration of supported traffic classification protocols.
+ */
 typedef enum {
+  /** HTTP traffic (TCP Port 80) */
   TRAFFIC_HTTP = 0,
+  /** HTTPS traffic (TCP Port 443) */
   TRAFFIC_HTTPS,
+  /** DNS traffic (UDP Port 53) */
   TRAFFIC_DNS,
+  /** Generic TCP traffic */
   TRAFFIC_TCP,
+  /** Generic UDP traffic */
   TRAFFIC_UDP,
+  /** Other/unclassified traffic types */
   TRAFFIC_OTHER,
+  /** Total number of traffic types */
   TRAFFIC_TYPE_COUNT
 } traffic_type_t;
 
@@ -27,37 +38,51 @@ typedef enum {
  * are active and telemetry metrics are queried by the master core.
  */
 typedef struct worker_stats {
-  uint64_t received_packets;          // Total packets dequeued from the ring buffer
-  uint64_t forwarded_packets;         // Total packets forwarded successfully
-  uint64_t rule_dropped_packets;      // Total packets dropped by SPI rules
-  uint64_t ring_full_dropped_packets; // Total packets dropped because SPSC ring was full
-  uint64_t tx_queue_dropped_packets;  // Total packets dropped because NIC TX queue was full
-  uint64_t total_bytes;               // Total bytes processed
+  /** Total packets successfully dequeued from the ring buffer */
+  uint64_t received_packets;
+  /** Total packets forwarded successfully to the NIC */
+  uint64_t forwarded_packets;
+  /** Total packets dropped by the SPI rules engine */
+  uint64_t rule_dropped_packets;
+  /** Total packets dropped because SPSC ring was full */
+  uint64_t ring_full_dropped_packets;
 
-  // Application-level protocol packet counters
+  /** Total packets dropped because NIC TX hardware queue was full */
+  uint64_t tx_queue_dropped_packets;
+  /** Total bytes processed by this worker */
+  uint64_t total_bytes;
+
+  /** Packet counters per traffic protocol type */
   uint64_t traffic[TRAFFIC_TYPE_COUNT];
 } __rte_cache_aligned worker_stats_t;
 
 /**
  * @struct worker
- * @brief Structure encapsulating the configuration and state of a worker
- * lcore.
+ * @brief Structure encapsulating the configuration and state of a worker lcore.
  */
 typedef struct worker {
-  uint8_t worker_id;       // Numerical worker index (0 to N-1)
-  unsigned int lcore_id;   // Assigned DPDK logical core ID
-  unsigned int socket_id;  // NUMA socket ID where the lcore resides
-  uint16_t tx_port_id;     // Assigned TX port ID
+  /** Numerical worker index (0 to N-1) */
+  uint8_t worker_id;
+  /** Assigned DPDK logical core ID (lcore affinity) */
+  unsigned int lcore_id;
+  /** NUMA socket ID where the lcore resides */
+  unsigned int socket_id;
+  /** Assigned transmission (TX) port ID */
+  uint16_t tx_port_id;
 
-  struct rte_ring* rx_ring;    // SPSC ring buffer for receiving packet from RX
-  flow_table_t* flow_table;    // Reference to the shared flow table
-  unsigned int rcu_thread_id;  // The registered RCU QSBR thread index
+  /** SPSC ring buffer for receiving packets from the Dispatcher */
+  struct rte_ring* rx_ring;
+  /** Reference to the shared flow table instance */
+  flow_table_t* flow_table;
+  /** The registered RCU QSBR thread slot index */
+  unsigned int rcu_thread_id;
 
-  _Atomic bool should_stop;  // Thread state indicator
+  /** Atomic flag indicator to stop packet processing loop */
+  _Atomic bool should_stop;
 
-  // Cache-aligned thread-local statistics
+  /** Cache-aligned thread-local statistics counters */
   worker_stats_t stats;
-} worker_t;
+} __rte_cache_aligned worker_t;
 
 /**
  * @brief Create and initialize a new worker context.

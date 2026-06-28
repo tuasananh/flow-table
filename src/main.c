@@ -250,8 +250,10 @@ int main(int argc, char** argv) {
   (void)signal(SIGINT, handle_signal);
   (void)signal(SIGTERM, handle_signal);
 
+  int socket_id = (int)rte_socket_id();
+
   flow_table_t* table =
-      flow_table_new(SOCKET_ID_ANY, app_args.flow_timeout_seconds);
+      flow_table_new(socket_id, app_args.flow_timeout_seconds);
   if (table == NULL) {
     rte_mempool_free(mbuf_pool);
     rte_exit(EXIT_FAILURE, "Flow table creation failed\n");
@@ -271,15 +273,18 @@ int main(int argc, char** argv) {
                           workers[i]->lcore_id);
     printf("Worker %u launched on lcore %u\n", i, workers[i]->lcore_id);
   }
+  dispatcher_t* dispatcher = dispatcher_new(
+      table, worker_rings, app_args.num_workers, port_id, socket_id);
+
+  if (dispatcher == NULL) {
+    clean_resources(workers, app_args.num_workers, table, mbuf_pool);
+    rte_exit(EXIT_FAILURE, "Dispatcher initialization failed\n");
+  }
 
   printf("Dispatcher running on Main Core %u. Press Ctrl+C to exit...\n",
          rte_get_main_lcore());
 
-  dispatcher_t dispatcher = {.num_workers = app_args.num_workers,
-                             .table = table,
-                             .worker_rings = worker_rings};
-
-  dispatcher_loop(&dispatcher, &force_quit);
+  dispatcher_loop(dispatcher, &force_quit);
 
   printf("\nShutting down workers...\n");
   for (uint16_t i = 0; i < app_args.num_workers; i++) {
@@ -288,7 +293,8 @@ int main(int argc, char** argv) {
 
   rte_eal_mp_wait_lcore();
 
-  print_telemetry(&dispatcher.stats, workers, app_args.num_workers, table);
+  print_telemetry(&dispatcher->stats, workers, app_args.num_workers, table);
+  dispatcher_free(dispatcher);
   clean_resources(workers, app_args.num_workers, table, mbuf_pool);
   rte_eal_cleanup();
 

@@ -37,7 +37,30 @@ typedef struct dispatcher {
   uint16_t rx_port_id;
 
   dispatcher_stats_t stats;
-} dispatcher_t;
+} __rte_cache_aligned dispatcher_t;
+
+/**
+ * @brief Create and initialize a new dispatcher context.
+ *
+ * Allocates the dispatcher structure on the local NUMA socket of the main lcore
+ * and aligns it to the cache line boundary.
+ *
+ * @param table Reference to the shared flow table.
+ * @param worker_rings Array of rings for worker cores.
+ * @param num_workers Number of workers.
+ * @param rx_port_id RX port ID.
+ * @param socket_id NUMA socket ID for memory allocation.
+ * @return Pointer to the allocated dispatcher context, or NULL on failure.
+ */
+dispatcher_t* dispatcher_new(flow_table_t* table, struct rte_ring** worker_rings,
+                             uint16_t num_workers, uint16_t rx_port_id, int socket_id);
+
+/**
+ * @brief Safely release the dispatcher context.
+ *
+ * @param dispatcher Pointer to the dispatcher instance.
+ */
+void dispatcher_free(dispatcher_t* dispatcher);
 
 /**
  * @brief Dispatch a burst of incoming packets to worker rings while maintaining

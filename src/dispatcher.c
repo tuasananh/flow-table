@@ -2,11 +2,14 @@
 
 #include <asm-generic/errno-base.h>
 #include <rte_branch_prediction.h>
+#include <rte_build_config.h>
 #include <rte_byteorder.h>
 #include <rte_cycles.h>
 #include <rte_ethdev.h>
 #include <rte_ether.h>
 #include <rte_ip4.h>
+#include <rte_lcore.h>
+#include <rte_malloc.h>
 #include <rte_mbuf.h>
 #include <rte_mbuf_core.h>
 #include <rte_ring.h>
@@ -17,6 +20,33 @@
 
 #include "common.h"
 #include "flow_table.h"
+
+dispatcher_t* dispatcher_new(flow_table_t* table,
+                             struct rte_ring** worker_rings,
+                             uint16_t num_workers, uint16_t rx_port_id, int socket_id) {
+  if (unlikely(table == NULL || worker_rings == NULL || num_workers == 0)) {
+    return NULL;
+  }
+
+  dispatcher_t* d = rte_zmalloc_socket("dispatcher", sizeof(dispatcher_t),
+                                       RTE_CACHE_LINE_SIZE, socket_id);
+  if (d == NULL) {
+    return NULL;
+  }
+
+  d->table = table;
+  d->worker_rings = worker_rings;
+  d->num_workers = num_workers;
+  d->rx_port_id = rx_port_id;
+
+  return d;
+}
+
+void dispatcher_free(dispatcher_t* dispatcher) {
+  if (dispatcher != NULL) {
+    rte_free(dispatcher);
+  }
+}
 
 int dispatch_packet_burst(dispatcher_t* dispatcher, struct rte_mbuf** pkts,
                           uint16_t nb_pkts) {

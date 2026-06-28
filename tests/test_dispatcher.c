@@ -37,11 +37,8 @@ static void test_dispatcher_flow_affinity(struct rte_mempool* pool) {
     assert(rings[i] != NULL);
   }
 
-  dispatcher_t dispatcher = {.table = table,
-                             .worker_rings = rings,
-                             .num_workers = 4,
-                             .rx_port_id = 0,
-                             .stats = {0}};
+  dispatcher_t* dispatcher = dispatcher_new(table, rings, 4, 0, SOCKET_ID_ANY);
+  assert(dispatcher != NULL);
 
   struct rte_mbuf* pkts[4];
   for (int i = 0; i < 4; i++) {
@@ -77,10 +74,10 @@ static void test_dispatcher_flow_affinity(struct rte_mempool* pool) {
                           sizeof(struct rte_ether_hdr)))
       ->src_addr = rte_cpu_to_be_32(RTE_IPV4(10, 0, 0, 3));
 
-  int routed = dispatch_packet_burst(&dispatcher, pkts, 4);
+  int routed = dispatch_packet_burst(dispatcher, pkts, 4);
   assert(routed == 4);
-  assert(dispatcher.stats.routed_packets == 4);
-  assert(dispatcher.stats.ring_full_dropped_packets == 0);
+  assert(dispatcher->stats.routed_packets == 4);
+  assert(dispatcher->stats.ring_full_dropped_packets == 0);
 
   // Check counts
   assert(rte_ring_count(rings[0]) == 0);
@@ -97,6 +94,7 @@ static void test_dispatcher_flow_affinity(struct rte_mempool* pool) {
     rte_ring_free(rings[r]);
   }
 
+  dispatcher_free(dispatcher);
   flow_table_thread_offline(table, 0);
   flow_table_unregister_thread(table, 0);
   flow_table_free(table);
@@ -116,11 +114,8 @@ static void test_dispatcher_ring_full(struct rte_mempool* pool) {
                              RING_F_SP_ENQ | RING_F_SC_DEQ);
   assert(rings[0] != NULL);
 
-  dispatcher_t dispatcher = {.table = table,
-                             .worker_rings = rings,
-                             .num_workers = 1,
-                             .rx_port_id = 0,
-                             .stats = {0}};
+  dispatcher_t* dispatcher = dispatcher_new(table, rings, 1, 0, SOCKET_ID_ANY);
+  assert(dispatcher != NULL);
 
   unsigned int init_avail = rte_mempool_avail_count(pool);
 
@@ -141,12 +136,12 @@ static void test_dispatcher_ring_full(struct rte_mempool* pool) {
     ip->version_ihl = (4 << 4) | 5;
   }
 
-  int routed = dispatch_packet_burst(&dispatcher, pkts, 3);
+  int routed = dispatch_packet_burst(dispatcher, pkts, 3);
   // Ring of size 2 holds exactly 1 packet. So 1 packet is routed, 2 are
   // dropped.
   assert(routed == 1);
-  assert(dispatcher.stats.routed_packets == 1);
-  assert(dispatcher.stats.ring_full_dropped_packets == 2);
+  assert(dispatcher->stats.routed_packets == 1);
+  assert(dispatcher->stats.ring_full_dropped_packets == 2);
   assert(rte_ring_count(rings[0]) == 1);
 
   // Dropped packets must be freed back to the mempool.
@@ -159,6 +154,7 @@ static void test_dispatcher_ring_full(struct rte_mempool* pool) {
     rte_pktmbuf_free(m_out);
   }
   rte_ring_free(rings[0]);
+  dispatcher_free(dispatcher);
   flow_table_thread_offline(table, 0);
   flow_table_unregister_thread(table, 0);
   flow_table_free(table);

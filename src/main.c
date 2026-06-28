@@ -273,8 +273,11 @@ int main(int argc, char** argv) {
                           workers[i]->lcore_id);
     printf("Worker %u launched on lcore %u\n", i, workers[i]->lcore_id);
   }
-  dispatcher_t* dispatcher = dispatcher_new(
-      table, worker_rings, app_args.num_workers, port_id, socket_id);
+
+  unsigned int dispatcher_rcu_thread_id = app_args.num_workers;
+  dispatcher_t* dispatcher =
+      dispatcher_new(table, worker_rings, app_args.num_workers, port_id,
+                     socket_id, dispatcher_rcu_thread_id);
 
   if (dispatcher == NULL) {
     clean_resources(workers, app_args.num_workers, table, mbuf_pool);

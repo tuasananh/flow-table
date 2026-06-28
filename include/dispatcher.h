@@ -36,6 +36,9 @@ typedef struct dispatcher {
   /** Port id of the RX Ethernet device */
   uint16_t rx_port_id;
 
+  /** RCU QSBR thread ID for the dispatcher */
+  unsigned int rcu_thread_id;
+
   dispatcher_stats_t stats;
 } __rte_cache_aligned dispatcher_t;
 
@@ -50,10 +53,13 @@ typedef struct dispatcher {
  * @param num_workers Number of workers.
  * @param rx_port_id RX port ID.
  * @param socket_id NUMA socket ID for memory allocation.
+ * @param rcu_thread_id RCU thread ID for the dispatcher.
  * @return Pointer to the allocated dispatcher context, or NULL on failure.
  */
-dispatcher_t* dispatcher_new(flow_table_t* table, struct rte_ring** worker_rings,
-                             uint16_t num_workers, uint16_t rx_port_id, int socket_id);
+dispatcher_t* dispatcher_new(flow_table_t* table,
+                             struct rte_ring** worker_rings,
+                             uint16_t num_workers, uint16_t rx_port_id,
+                             int socket_id, unsigned int rcu_thread_id);
 
 /**
  * @brief Safely release the dispatcher context.

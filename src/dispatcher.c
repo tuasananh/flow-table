@@ -23,7 +23,8 @@
 
 dispatcher_t* dispatcher_new(flow_table_t* table,
                              struct rte_ring** worker_rings,
-                             uint16_t num_workers, uint16_t rx_port_id, int socket_id) {
+                             uint16_t num_workers, uint16_t rx_port_id,
+                             int socket_id, unsigned int rcu_thread_id) {
   if (unlikely(table == NULL || worker_rings == NULL || num_workers == 0)) {
     return NULL;
   }
@@ -38,6 +39,7 @@ dispatcher_t* dispatcher_new(flow_table_t* table,
   d->worker_rings = worker_rings;
   d->num_workers = num_workers;
   d->rx_port_id = rx_port_id;
+  d->rcu_thread_id = rcu_thread_id;
 
   return d;
 }
@@ -124,6 +126,11 @@ int dispatch_packet_burst(dispatcher_t* dispatcher, struct rte_mbuf** pkts,
 
 void dispatcher_loop(dispatcher_t* dispatcher,
                      volatile sig_atomic_t const* force_quit) {
+  // Register dispatcher thread with RCU QSBR context
+  (void)flow_table_register_thread(dispatcher->table,
+                                   dispatcher->rcu_thread_id);
+  flow_table_thread_online(dispatcher->table, dispatcher->rcu_thread_id);
+
   while (*force_quit == 0) {
     struct rte_mbuf* bufs[BURST_SIZE];
     const uint16_t nb_rx =
@@ -132,5 +139,12 @@ void dispatcher_loop(dispatcher_t* dispatcher,
     if (nb_rx > 0) {
       dispatch_packet_burst(dispatcher, bufs, nb_rx);
     }
+
+    // Report quiescent state to RCU
+    flow_table_quiescent_state(dispatcher->table, dispatcher->rcu_thread_id);
   }
+
+  flow_table_thread_offline(dispatcher->table, dispatcher->rcu_thread_id);
+  (void)flow_table_unregister_thread(dispatcher->table,
+                                     dispatcher->rcu_thread_id);
 }

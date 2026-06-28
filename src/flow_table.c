@@ -26,6 +26,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "common.h"
+
 flow_key_t extract_flow_key_from_mbuf(struct rte_mbuf* m) {
   flow_key_t key;
   // Make it the default key for all types of traffic.
@@ -63,19 +65,13 @@ flow_key_t extract_flow_key_from_mbuf(struct rte_mbuf* m) {
   return key;
 }
 
-#define FLOW_TABLE_SIZE (1 << 20)
-#define RCU_RECLAIM_BUFFER_SIZE (1 << 10)
-#define MEMPOOL_SIZE (FLOW_TABLE_SIZE + RCU_RECLAIM_BUFFER_SIZE)
-#define MEMPOOL_CACHE_SIZE 64
-#define FLOW_TIMEOUT_SEC 5
-
 static void free_flow_entry_cb(void* p, void* key_data) {
   struct rte_mempool* pool = (struct rte_mempool*)p;
   flow_entry_t* entry = (flow_entry_t*)key_data;
   rte_mempool_put(pool, entry);
 }
 
-flow_table_t* flow_table_new(int socket_id) {
+flow_table_t* flow_table_new(int socket_id, uint64_t flow_timeout_seconds) {
   flow_table_t* table = rte_zmalloc_socket("flow_table", sizeof(*table),
                                            RTE_CACHE_LINE_SIZE, socket_id);
 
@@ -161,7 +157,7 @@ flow_table_t* flow_table_new(int socket_id) {
     return NULL;
   }
 
-  table->timeout_cycles = FLOW_TIMEOUT_SEC * rte_get_tsc_hz();
+  table->timeout_cycles = flow_timeout_seconds * rte_get_tsc_hz();
 
   atomic_init(&table->active_flows, 0);
   atomic_init(&table->created_flows, 0);

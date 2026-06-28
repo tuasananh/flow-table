@@ -4,22 +4,23 @@
 #include <rte_branch_prediction.h>
 #include <rte_byteorder.h>
 #include <rte_cycles.h>
+#include <rte_ethdev.h>
 #include <rte_ether.h>
 #include <rte_ip4.h>
 #include <rte_mbuf.h>
 #include <rte_mbuf_core.h>
 #include <rte_ring.h>
 #include <rte_ring_core.h>
+#include <signal.h>
 #include <stdint.h>
 #include <string.h>
 
+#include "common.h"
 #include "flow_table.h"
 
-int dispatch_packet_burst(flow_table_t* table, struct rte_mbuf** pkts,
-                          uint16_t nb_pkts, struct rte_ring** worker_rings,
-                          uint16_t num_workers, dispatcher_stats_t* stats) {
-  if (unlikely(table == NULL || pkts == NULL || nb_pkts == 0 ||
-               worker_rings == NULL || num_workers == 0)) {
+int dispatch_packet_burst(dispatcher_t* dispatcher, struct rte_mbuf** pkts,
+                          uint16_t nb_pkts) {
+  if (unlikely(dispatcher == NULL || pkts == NULL || nb_pkts == 0)) {
     return -EINVAL;
   }
 
@@ -36,8 +37,8 @@ int dispatch_packet_burst(flow_table_t* table, struct rte_mbuf** pkts,
   flow_entry_t* entries[nb_pkts];
   memset((void*)entries, 0, sizeof(entries));
 
-  int ret =
-      flow_table_lookup_bulk(table, key_ptrs, nb_pkts, &hit_mask, entries);
+  int ret = flow_table_lookup_bulk(dispatcher->table, key_ptrs, nb_pkts,
+                                   &hit_mask, entries);
   if (unlikely(ret < 0)) {
     rte_pktmbuf_free_bulk(pkts, nb_pkts);
     return ret;
@@ -58,13 +59,14 @@ int dispatch_packet_burst(flow_table_t* table, struct rte_mbuf** pkts,
       // Miss: calculate target worker using Source IP % num_workers
       uint32_t src_ip_host = rte_be_to_cpu_32(keys[i].src_ip);
       if (unlikely(src_ip_host == 0)) {
-        worker_id =
-            (pkts[i]->hash.rss > 0) ? (pkts[i]->hash.rss % num_workers) : 0;
+        worker_id = (pkts[i]->hash.rss > 0)
+                        ? (pkts[i]->hash.rss % dispatcher->num_workers)
+                        : 0;
       } else {
-        worker_id = src_ip_host % num_workers;
+        worker_id = src_ip_host % dispatcher->num_workers;
       }
 
-      ret = flow_table_add(table, &keys[i], worker_id, &entries[i]);
+      ret = flow_table_add(dispatcher->table, &keys[i], worker_id, &entries[i]);
       if (ret == -EEXIST) {
         worker_id = entries[i]->worker_id;
       } else if (unlikely(ret < 0)) {
@@ -75,7 +77,7 @@ int dispatch_packet_burst(flow_table_t* table, struct rte_mbuf** pkts,
       }
     }
 
-    int err = rte_ring_enqueue(worker_rings[worker_id], pkts[i]);
+    int err = rte_ring_enqueue(dispatcher->worker_rings[worker_id], pkts[i]);
     if (unlikely(err < 0)) {
       rte_pktmbuf_free(pkts[i]);
       total_dropped++;
@@ -84,10 +86,21 @@ int dispatch_packet_burst(flow_table_t* table, struct rte_mbuf** pkts,
     }
   }
 
-  if (stats != NULL) {
-    stats->routed_packets += total_routed;
-    stats->ring_full_dropped_packets += total_dropped;
-  }
+  dispatcher->stats.routed_packets += total_routed;
+  dispatcher->stats.ring_full_dropped_packets += total_dropped;
 
   return total_routed;
+}
+
+void dispatcher_loop(dispatcher_t* dispatcher,
+                     volatile sig_atomic_t const* force_quit) {
+  while (*force_quit == 0) {
+    struct rte_mbuf* bufs[BURST_SIZE];
+    const uint16_t nb_rx =
+        rte_eth_rx_burst(dispatcher->rx_port_id, 0, bufs, BURST_SIZE);
+
+    if (nb_rx > 0) {
+      dispatch_packet_burst(dispatcher, bufs, nb_rx);
+    }
+  }
 }

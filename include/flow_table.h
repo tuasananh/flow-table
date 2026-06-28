@@ -102,7 +102,7 @@ typedef struct flow_table_stats {
  * The underlying representation (backing hash table, mempool, locks)
  * is kept hidden to enforce encapsulation.
  */
-struct flow_table {
+typedef struct flow_table {
   /** Backing DPDK hash table index */
   struct rte_hash* hash_table;
   /** Mempool for allocating flow_entry_t blocks */
@@ -121,9 +121,7 @@ struct flow_table {
   _Atomic uint64_t deleted_flows;
   /** Total flows deleted due to timeout/aging (Atomic) */
   _Atomic uint64_t timeout_flows;
-};
-
-typedef struct flow_table flow_table_t;
+} flow_table_t;
 
 /**
  * @brief Allocate and initialize a new Flow Table instance on a specific
@@ -134,10 +132,11 @@ typedef struct flow_table flow_table_t;
  *
  * @param socket_id The target NUMA socket ID where memory should be allocated.
  *                  Use SOCKET_ID_ANY (-1) to allocate on any available socket.
+ * @param flow_timeout_seconds The timeout for aged flow deletion in seconds.
  * @return Pointer to the newly allocated flow table instance.
  * @return NULL if allocation fails due to memory exhaustion.
  */
-flow_table_t* flow_table_new(int socket_id);
+flow_table_t* flow_table_new(int socket_id, uint64_t flow_timeout_seconds);
 
 /**
  * @brief Safely destroy and release a Flow Table instance and all its contents.

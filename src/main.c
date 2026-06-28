@@ -21,15 +21,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "app_args.h"
+#include "common.h"
 #include "dispatcher.h"
 #include "flow_table.h"
 #include "worker.h"
-
-#define MAX_WORKERS 64
-#define PARSE_BASE_10 10
-#define MAX_TIMEOUT_SEC 3600
-#define BURST_SIZE 32
-#define DEFAULT_FLOW_TIMEOUT_SEC 5
 
 static volatile sig_atomic_t force_quit = 0;
 
@@ -37,52 +33,6 @@ static void handle_signal(int sig) {
   if (sig == SIGINT || sig == SIGTERM) {
     force_quit = 1;
   }
-}
-
-static void print_usage(const char* prgname) {
-  printf(
-      "%s [EAL options] -- [-w <num>] [-t <sec>]\n"
-      "  -w <num>: Number of worker threads to spawn (default 4)\n"
-      "  -t <sec>: Flow inactivity timeout in seconds (default 5)\n",
-      prgname);
-}
-
-static int parse_app_args(int argc, char** argv, uint16_t* num_workers,
-                          uint64_t* timeout) {
-  for (int i = 1; i < argc; i++) {
-    if (strcmp(argv[i], "-w") == 0) {
-      if (i + 1 >= argc) {
-        (void)fprintf(stderr, "Error: -w option requires an argument\n");
-        return -1;
-      }
-      char* endptr;
-      long val = strtol(argv[++i], &endptr, PARSE_BASE_10);
-      if (*endptr != '\0' || val < 1 || val > MAX_WORKERS) {
-        (void)fprintf(stderr, "Error: workers must be between 1 and %d\n",
-                      MAX_WORKERS);
-        return -1;
-      }
-      *num_workers = (uint16_t)val;
-    } else if (strcmp(argv[i], "-t") == 0) {
-      if (i + 1 >= argc) {
-        (void)fprintf(stderr, "Error: -t option requires an argument\n");
-        return -1;
-      }
-      char* endptr;
-      long val = strtol(argv[++i], &endptr, PARSE_BASE_10);
-      if (*endptr != '\0' || val < 1 || val > MAX_TIMEOUT_SEC) {
-        (void)fprintf(stderr,
-                      "Error: timeout must be between 1 and %d seconds\n",
-                      MAX_TIMEOUT_SEC);
-        return -1;
-      }
-      *timeout = (uint64_t)val;
-    } else {
-      print_usage(argv[0]);
-      return -1;
-    }
-  }
-  return 0;
 }
 
 static void init_port(uint16_t port_id, struct rte_mempool* mbuf_pool) {
@@ -291,10 +241,9 @@ int main(int argc, char** argv) {
 
   init_port(port_id, mbuf_pool);
 
-  uint16_t num_workers_active = 4;
-  uint64_t flow_timeout_sec = DEFAULT_FLOW_TIMEOUT_SEC;
-
-  if (parse_app_args(argc, argv, &num_workers_active, &flow_timeout_sec) < 0) {
+  app_args_t app_args;
+  if (parse_app_args(argc, argv, &app_args) < 0) {
+    rte_mempool_free(mbuf_pool);
     rte_exit(EXIT_FAILURE, "Invalid application arguments\n");
   }
 
@@ -302,24 +251,23 @@ int main(int argc, char** argv) {
   (void)signal(SIGINT, handle_signal);
   (void)signal(SIGTERM, handle_signal);
 
-  flow_table_t* table = flow_table_new(SOCKET_ID_ANY);
+  flow_table_t* table =
+      flow_table_new(SOCKET_ID_ANY, app_args.flow_timeout_seconds);
   if (table == NULL) {
     rte_mempool_free(mbuf_pool);
     rte_exit(EXIT_FAILURE, "Flow table creation failed\n");
   }
 
-  table->timeout_cycles = flow_timeout_sec * rte_get_tsc_hz();
-
   worker_t* workers[MAX_WORKERS] = {NULL};
   struct rte_ring* worker_rings[MAX_WORKERS] = {NULL};
 
-  if (setup_workers(workers, worker_rings, &num_workers_active, table,
+  if (setup_workers(workers, worker_rings, &app_args.num_workers, table,
                     port_id) < 0) {
-    clean_resources(workers, num_workers_active, table, mbuf_pool);
+    clean_resources(workers, app_args.num_workers, table, mbuf_pool);
     rte_exit(EXIT_FAILURE, "Worker initialization failed\n");
   }
 
-  for (uint16_t i = 0; i < num_workers_active; i++) {
+  for (uint16_t i = 0; i < app_args.num_workers; i++) {
     rte_eal_remote_launch(worker_process_loop, workers[i],
                           workers[i]->lcore_id);
     printf("Worker %u launched on lcore %u\n", i, workers[i]->lcore_id);
@@ -328,26 +276,21 @@ int main(int argc, char** argv) {
   printf("Dispatcher running on Main Core %u. Press Ctrl+C to exit...\n",
          rte_get_main_lcore());
 
-  dispatcher_stats_t disp_stats = {0};
-  while (force_quit == 0) {
-    struct rte_mbuf* bufs[BURST_SIZE];
-    const uint16_t nb_rx = rte_eth_rx_burst(port_id, 0, bufs, BURST_SIZE);
+  dispatcher_t dispatcher = {.num_workers = app_args.num_workers,
+                             .table = table,
+                             .worker_rings = worker_rings};
 
-    if (nb_rx > 0) {
-      dispatch_packet_burst(table, bufs, nb_rx, worker_rings,
-                            num_workers_active, &disp_stats);
-    }
-  }
+  dispatcher_loop(&dispatcher, &force_quit);
 
   printf("\nShutting down workers...\n");
-  for (uint16_t i = 0; i < num_workers_active; i++) {
+  for (uint16_t i = 0; i < app_args.num_workers; i++) {
     atomic_store_explicit(&workers[i]->should_stop, true, memory_order_relaxed);
   }
 
   rte_eal_mp_wait_lcore();
 
-  print_telemetry(&disp_stats, workers, num_workers_active, table);
-  clean_resources(workers, num_workers_active, table, mbuf_pool);
+  print_telemetry(&dispatcher.stats, workers, app_args.num_workers, table);
+  clean_resources(workers, app_args.num_workers, table, mbuf_pool);
   rte_eal_cleanup();
 
   printf("Application exited gracefully.\n");

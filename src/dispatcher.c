@@ -52,7 +52,7 @@ int dispatch_packet_burst(dispatcher_t* dispatcher, struct rte_mbuf** pkts,
     return -EINVAL;
   }
 
-  // 1. Extract flow keys and prepare parallel lookup
+  // Extract flow keys and prepare parallel lookup
   flow_key_t keys[nb_pkts];
   const flow_key_t* key_ptrs[nb_pkts];
   for (uint16_t i = 0; i < nb_pkts; i++) {
@@ -60,7 +60,7 @@ int dispatch_packet_burst(dispatcher_t* dispatcher, struct rte_mbuf** pkts,
     key_ptrs[i] = &keys[i];
   }
 
-  // 2. Perform bulk lookup on the flow table
+  // Perform bulk lookup on the flow table
   uint64_t hit_mask = 0;
   flow_entry_t* entries[nb_pkts];
   memset((void*)entries, 0, sizeof(entries));
@@ -72,7 +72,7 @@ int dispatch_packet_burst(dispatcher_t* dispatcher, struct rte_mbuf** pkts,
     return ret;
   }
 
-  // 3. Resolve targets and enqueue in a single loop
+  // Resolve targets and enqueue in a single loop
   uint16_t total_routed = 0;
   uint16_t total_dropped = 0;
   uint64_t current_tsc = rte_get_tsc_cycles();

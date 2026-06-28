@@ -1,11 +1,14 @@
 #include "worker.h"
 
+#include <arpa/inet.h>
 #include <netinet/in.h>
 #include <rte_branch_prediction.h>
 #include <rte_build_config.h>
+#include <rte_byteorder.h>
 #include <rte_errno.h>
 #include <rte_ethdev.h>
 #include <rte_lcore.h>
+#include <rte_log.h>
 #include <rte_malloc.h>
 #include <rte_mbuf.h>
 #include <rte_ring.h>
@@ -14,12 +17,18 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/socket.h>
 
+#include "common.h"
 #include "flow_table.h"
+#include "spi_rules.h"
 
-#define HTTP_PORT_BE RTE_BE16(80)
-#define HTTPS_PORT_BE RTE_BE16(443)
-#define DNS_PORT_BE RTE_BE16(53)
+enum {
+  HTTP_PORT_BE = RTE_BE16(80),
+  HTTPS_PORT_BE = RTE_BE16(443),
+  DNS_PORT_BE = RTE_BE16(53),
+  IP_LEN = 16
+};
 
 worker_t* worker_new(uint8_t worker_id, unsigned int lcore_id,
                      flow_table_t* flow_table, spi_rule_engine_t* rule_engine,
@@ -142,7 +151,9 @@ int worker_process_loop(void* arg) {
       spi_action_t action = SPI_ACTION_FORWARD;
       char matched_rule_name[MAX_RULE_NAME_LENGTH] = "";
       if (worker->rule_engine != NULL) {
-        action = spi_rule_engine_match(worker->rule_engine, &key, matched_rule_name, sizeof(matched_rule_name));
+        action =
+            spi_rule_engine_match(worker->rule_engine, &key, matched_rule_name,
+                                  sizeof(matched_rule_name));
       }
 
       if (action == SPI_ACTION_DROP) {
@@ -154,18 +165,17 @@ int worker_process_loop(void* arg) {
       classify_traffic(worker, &key);
 
       if (action == SPI_ACTION_LOG) {
-        char src_ip_str[16];
-        char dst_ip_str[16];
+        char src_ip_str[IP_LEN];
+        char dst_ip_str[IP_LEN];
         struct in_addr src_addr = {.s_addr = key.src_ip};
         struct in_addr dst_addr = {.s_addr = key.dst_ip};
         (void)inet_ntop(AF_INET, &src_addr, src_ip_str, sizeof(src_ip_str));
         (void)inet_ntop(AF_INET, &dst_addr, dst_ip_str, sizeof(dst_ip_str));
 
         RTE_LOG(INFO, USER1, "SPI MATCH LOG: [%s] Proto=%u %s:%u -> %s:%u\n",
-                matched_rule_name,
-                key.protocol,
-                src_ip_str, rte_be_to_cpu_16(key.src_port),
-                dst_ip_str, rte_be_to_cpu_16(key.dst_port));
+                matched_rule_name, key.protocol, src_ip_str,
+                rte_be_to_cpu_16(key.src_port), dst_ip_str,
+                rte_be_to_cpu_16(key.dst_port));
       }
 
       tx_bufs[tx_count++] = m;
@@ -197,5 +207,55 @@ void worker_get_stats(const worker_t* worker, worker_stats_t* out_stats) {
 void worker_clear_stats(worker_t* worker) {
   if (worker != NULL) {
     memset(&worker->stats, 0, sizeof(worker_stats_t));
+  }
+}
+
+int worker_group_init(worker_t** workers, struct rte_ring** worker_rings,
+                      uint16_t* num_workers, flow_table_t* table,
+                      spi_rule_engine_t* rule_engine, uint16_t port_id) {
+  unsigned int lcore_id;
+  uint16_t worker_idx = 0;
+  const unsigned int RING_SIZE = 1024;
+
+  RTE_LCORE_FOREACH_WORKER(lcore_id) {
+    if (worker_idx >= *num_workers) {
+      break;
+    }
+
+    workers[worker_idx] = worker_new(worker_idx, lcore_id, table, rule_engine,
+                                     RING_SIZE, port_id);
+    if (workers[worker_idx] == NULL) {
+      (void)fprintf(stderr, "Cannot create worker context for index %u\n",
+                    worker_idx);
+      return -1;
+    }
+    worker_rings[worker_idx] = workers[worker_idx]->rx_ring;
+    worker_idx++;
+  }
+
+  if (worker_idx < *num_workers) {
+    printf(
+        "Warning: Requested %u workers but only %u worker cores are available. "
+        "Adjusting to %u workers.\n",
+        *num_workers, worker_idx, worker_idx);
+    *num_workers = worker_idx;
+  }
+
+  if (*num_workers == 0) {
+    (void)fprintf(stderr,
+                  "No worker cores available. Specify more cores using -l "
+                  "option.\n");
+    return -1;
+  }
+  return 0;
+}
+
+void worker_group_shutdown(worker_t** workers, uint16_t num_workers) {
+  printf("\nShutting down workers...\n");
+  for (uint16_t i = 0; i < num_workers; i++) {
+    if (workers[i] != NULL) {
+      atomic_store_explicit(&workers[i]->should_stop, true,
+                            memory_order_relaxed);
+    }
   }
 }

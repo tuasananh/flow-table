@@ -28,7 +28,9 @@ SRCS = src/main.c \
        src/worker.c \
        src/app_args.c \
        src/aging.c \
-       src/spi_rules.c
+       src/spi_rules.c \
+       src/app.c \
+       src/telemetry.c
 
 
 OBJS = $(patsubst src/%.c, build/%.o, $(SRCS))

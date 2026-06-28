@@ -22,9 +22,13 @@
 
 #include "flow_table.h"
 
-#define RTE_LOGTYPE_SPI RTE_LOGTYPE_USER1
-#define SPI_PROTO_ANY 0xFF
-#define MAX_LINE_LEN 256
+enum {
+  SPI_PROTO_ANY = 0xFF,
+  MAX_LINE_LEN = 256,
+  DECIMAL_BASE = 10,
+  MAX_PORT = 65535,
+  MAX_PROTOCOL = 255
+};
 
 static char* get_token(char* line, char** saveptr) {
   char* token = strtok_r(line, ",", saveptr);
@@ -49,8 +53,6 @@ static int parse_ip(const char* token, rte_be32_t* ip_out) {
   *ip_out = addr.s_addr;
   return 0;
 }
-
-enum { DECIMAL_BASE = 10, MAX_PORT = 65535, MAX_PROTOCOL = 255 };
 
 static int parse_port(const char* token, rte_be16_t* port_out) {
   if (strcmp(token, "*") == 0) {

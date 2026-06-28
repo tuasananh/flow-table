@@ -1,7 +1,5 @@
-#include <generic/rte_cycles.h>
 #include <inttypes.h>
 #include <rte_common.h>
-#include <rte_cycles.h>
 #include <rte_eal.h>
 #include <rte_ethdev.h>
 #include <rte_ether.h>
@@ -9,9 +7,7 @@
 #include <rte_lcore.h>
 #include <rte_mbuf.h>
 #include <rte_mbuf_core.h>
-#include <rte_memory.h>
 #include <rte_mempool.h>
-#include <rte_ring.h>
 #include <rte_ring_core.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -19,8 +15,8 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 
+#include "aging.h"
 #include "app_args.h"
 #include "common.h"
 #include "dispatcher.h"
@@ -284,10 +280,20 @@ int main(int argc, char** argv) {
     rte_exit(EXIT_FAILURE, "Dispatcher initialization failed\n");
   }
 
+  // Start flow aging thread
+  if (aging_thread_start(table) != 0) {
+    dispatcher_free(dispatcher);
+    clean_resources(workers, app_args.num_workers, table, mbuf_pool);
+    rte_exit(EXIT_FAILURE, "Cannot create aging thread\n");
+  }
+
   printf("Dispatcher running on Main Core %u. Press Ctrl+C to exit...\n",
          rte_get_main_lcore());
 
   dispatcher_loop(dispatcher, &force_quit);
+
+  // Stop flow aging thread
+  aging_thread_stop();
 
   printf("\nShutting down workers...\n");
   for (uint16_t i = 0; i < app_args.num_workers; i++) {

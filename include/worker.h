@@ -74,7 +74,7 @@ typedef struct worker {
   flow_table_t* flow_table;
 
   /** Atomic flag indicator to stop packet processing loop */
-  _Atomic bool should_stop;
+  atomic_bool should_stop;
 
   /** Cache-aligned thread-local statistics counters */
   worker_stats_t stats;

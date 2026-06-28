@@ -74,28 +74,12 @@ worker_t* worker_new(uint8_t worker_id, unsigned int lcore_id,
     return NULL;
   }
 
-  // Register worker thread with RCU QSBR context
-  int ret = flow_table_register_thread(flow_table, worker_id);
-  if (ret < 0) {
-    rte_ring_free(w->rx_ring);
-    rte_free(w);
-    rte_errno = -ret;
-    return NULL;
-  }
-  w->rcu_thread_id = worker_id;
-
   return w;
 }
 
 void worker_free(worker_t* worker) {
   if (worker == NULL) {
     return;
-  }
-
-  // Unregister thread from RCU QSBR
-  if (worker->flow_table != NULL) {
-    (void)flow_table_unregister_thread(worker->flow_table,
-                                       worker->rcu_thread_id);
   }
 
   // Free ring buffer
@@ -132,8 +116,6 @@ int worker_process_loop(void* arg) {
     return -1;
   }
 
-  flow_table_thread_online(worker->flow_table, worker->rcu_thread_id);
-
   const uint32_t BURST_SIZE = 32;
   struct rte_mbuf* bufs[BURST_SIZE];
 
@@ -143,8 +125,8 @@ int worker_process_loop(void* arg) {
         rte_ring_dequeue_burst(worker->rx_ring, (void**)bufs, BURST_SIZE, NULL);
 
     if (nb_rx == 0) {
-      // Report quiescent state to RCU when idle to allow reclamation
-      flow_table_quiescent_state(worker->flow_table, worker->rcu_thread_id);
+      // Since packets are nor arriving yet, we pause to save CPU power and
+      // yield physical execution units to sibling hyperthreads
       rte_pause();
       continue;
     }
@@ -179,12 +161,7 @@ int worker_process_loop(void* arg) {
         }
       }
     }
-
-    // Report quiescent state to RCU after completing a burst
-    flow_table_quiescent_state(worker->flow_table, worker->rcu_thread_id);
   }
-
-  flow_table_thread_offline(worker->flow_table, worker->rcu_thread_id);
 
   return 0;
 }

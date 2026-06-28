@@ -72,8 +72,6 @@ typedef struct worker {
   struct rte_ring* rx_ring;
   /** Reference to the shared flow table instance */
   flow_table_t* flow_table;
-  /** The registered RCU QSBR thread slot index */
-  unsigned int rcu_thread_id;
 
   /** Atomic flag indicator to stop packet processing loop */
   _Atomic bool should_stop;

@@ -1,15 +1,28 @@
 #ifndef COMMON_H
 #define COMMON_H
 
+/**
+ * @enum anonymous_enum
+ * @brief Global configuration constants for the FlowTable application.
+ */
 enum {
+  /** Maximum number of worker threads supported by the system */
   MAX_WORKERS = 64,
+  /** Maximum allowable flow timeout in seconds */
   MAX_TIMEOUT_SEC = 3600,
+  /** Default number of worker threads if not specified */
   DEFAULT_WORKERS = 4,
+  /** Default flow inactivity timeout in seconds */
   DEFAULT_TIMEOUT_SEC = 5,
+  /** Maximum capacity of the flow table (number of active flow entries) */
   FLOW_TABLE_SIZE = (1 << 20),
+  /** Size of the RCU reclamation buffer used for safe lock-free memory freeing */
   RCU_RECLAIM_BUFFER_SIZE = (1 << 10),
+  /** Total size of the flow entry mempool (table capacity + RCU buffer capacity) */
   MEMPOOL_SIZE = (FLOW_TABLE_SIZE + RCU_RECLAIM_BUFFER_SIZE),
+  /** Per-lcore cache size for flow entry mempool allocations */
   MEMPOOL_CACHE_SIZE = 64,
+  /** Number of packets processed in a single RX/TX burst */
   BURST_SIZE = 32
 };
 

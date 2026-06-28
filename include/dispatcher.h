@@ -63,6 +63,16 @@ typedef struct dispatcher {
 int dispatch_packet_burst(dispatcher_t* dispatcher, struct rte_mbuf** pkts,
                           uint16_t nb_pkts);
 
+/**
+ * @brief Main execution loop for the packet dispatcher thread.
+ *
+ * Runs continuously until force_quit is signaled. In each iteration, it:
+ * 1. Pulls a burst of incoming packet mbufs from the RX Ethernet device.
+ * 2. Routes them to designated worker rings using dispatch_packet_burst.
+ *
+ * @param dispatcher Pointer to the dispatcher instance.
+ * @param force_quit Pointer to volatile signal flag to quit execution.
+ */
 void dispatcher_loop(dispatcher_t* dispatcher,
                      volatile sig_atomic_t const* force_quit);
 

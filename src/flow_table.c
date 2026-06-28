@@ -1,8 +1,3 @@
-#ifndef ALLOW_EXPERIMENTAL_API
-// For rcu_qsbr_dq_reclaim
-#define ALLOW_EXPERIMENTAL_API
-#endif
-
 #include "flow_table.h"
 
 #include <rte_branch_prediction.h>

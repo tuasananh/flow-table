@@ -7,6 +7,7 @@
 #include <rte_mbuf_core.h>
 #include <rte_mempool.h>
 #include <rte_rcu_qsbr.h>
+#include <rte_spinlock.h>
 #include <stdatomic.h>
 #include <stdint.h>
 
@@ -121,6 +122,9 @@ typedef struct flow_table {
   _Atomic uint64_t deleted_flows;
   /** Total flows deleted due to timeout/aging (Atomic) */
   _Atomic uint64_t timeout_flows;
+
+  /** Write lock to synchronize concurrent additions and deletions */
+  rte_spinlock_t write_lock;
 } flow_table_t;
 
 /**
@@ -241,15 +245,20 @@ int flow_table_add(flow_table_t* table, flow_key_t* key, uint8_t worker_id,
 int flow_table_get_stats(flow_table_t* table, flow_table_stats_t* stats);
 
 /**
- * @brief Perform periodic aging cleanup of timed-out flow entries.
+ * @brief Perform chunked periodic aging cleanup of timed-out flow entries.
  *
- * Iterates through the flow table, identifies active flows that have exceeded
- * the timeout period, and queues them for RCU-based safe reclamation.
+ * Iterates through a portion of the flow table starting at `next_index` up to
+ * `chunk_size` slots, identifies active flows that have exceeded the timeout
+ * period, and queues them for RCU-based safe reclamation.
  *
  * @param[in,out] table Pointer to the flow table instance.
+ * @param[in,out] next_index Pointer to the starting index of the iteration
+ * chunk.
+ * @param[in] chunk_size The number of slots to scan in this run.
  * @return 0 on success, negative error code on failure.
  */
-int flow_table_aging_cleanup(flow_table_t* table);
+int flow_table_aging_cleanup_chunk(flow_table_t* table, uint32_t* next_index,
+                                   uint32_t chunk_size);
 
 /**
  * @brief Register a thread to report its quiescent state on a Flow Table's RCU

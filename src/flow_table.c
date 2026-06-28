@@ -161,6 +161,8 @@ flow_table_t* flow_table_new(int socket_id, uint64_t flow_timeout_seconds) {
   atomic_init(&table->deleted_flows, 0);
   atomic_init(&table->timeout_flows, 0);
 
+  rte_spinlock_init(&table->write_lock);
+
   return table;
 }
 
@@ -204,9 +206,12 @@ int flow_table_add(flow_table_t* table, flow_key_t* key, uint8_t worker_id,
   atomic_init(&new_entry->pkt_count, 0);
   atomic_init(&new_entry->byte_count, 0);
 
-  // Thread-safe lock-free addition to hash table
+  // Acquire write lock only for the actual insertion and statistics update
+  rte_spinlock_lock(&table->write_lock);
+
   ret = rte_hash_add_key_data(table->hash_table, key, new_entry);
   if (ret < 0) {
+    rte_spinlock_unlock(&table->write_lock);
     rte_mempool_put(table->flow_entry_pool, new_entry);
     return ret;
   }
@@ -215,6 +220,7 @@ int flow_table_add(flow_table_t* table, flow_key_t* key, uint8_t worker_id,
   atomic_fetch_add_explicit(&table->created_flows, 1, memory_order_relaxed);
   atomic_fetch_add_explicit(&table->active_flows, 1, memory_order_relaxed);
 
+  rte_spinlock_unlock(&table->write_lock);
   return 0;
 }
 
@@ -235,25 +241,46 @@ int flow_table_get_stats(flow_table_t* table, flow_table_stats_t* stats) {
   return 0;
 }
 
-int flow_table_aging_cleanup(flow_table_t* table) {
-  if (unlikely(table == NULL)) {
+int flow_table_aging_cleanup_chunk(flow_table_t* table, uint32_t* next_index,
+                                   uint32_t chunk_size) {
+  if (unlikely(table == NULL || next_index == NULL)) {
     return -EINVAL;
   }
+
+  rte_spinlock_lock(&table->write_lock);
 
   uint64_t current_tsc = rte_get_tsc_cycles();
   const void* key_ptr;
   void* data_ptr;
-  uint32_t iter = 0;
 
-  while (rte_hash_iterate(table->hash_table, &key_ptr, &data_ptr, &iter) >= 0) {
+  uint32_t start_index = *next_index;
+  uint32_t limit = start_index + chunk_size;
+
+#define MAX_EXPIRED_KEYS_BATCH 1024
+  flow_key_t expired_keys[MAX_EXPIRED_KEYS_BATCH];
+  uint32_t expired_count = 0;
+
+  // Pass 1: Scan and collect expired keys (no table mutations)
+  while (*next_index < limit && expired_count < MAX_EXPIRED_KEYS_BATCH) {
+    int32_t ret =
+        rte_hash_iterate(table->hash_table, &key_ptr, &data_ptr, next_index);
+    if (ret < 0) {
+      // Reached the end of the hash table, wrap around to 0
+      *next_index = 0;
+      break;
+    }
+
     flow_entry_t* entry = (flow_entry_t*)data_ptr;
-
     if ((current_tsc - entry->last_seen_at_tsc) > table->timeout_cycles) {
-      // Because RCU is integrated on the hash table, DPDK automatically queues
-      // the flow entry data pointer to the RCU defer queue instead of releasing
-      // it immediately.
-      rte_hash_del_key(table->hash_table, key_ptr);
+      expired_keys[expired_count] = *(const flow_key_t*)key_ptr;
+      expired_count++;
+    }
+  }
 
+  // Pass 2: Safely delete the collected keys after iteration is paused/complete
+  for (uint32_t i = 0; i < expired_count; i++) {
+    int ret = rte_hash_del_key(table->hash_table, &expired_keys[i]);
+    if (ret >= 0) {
       // Update statistics
       atomic_fetch_add_explicit(&table->timeout_flows, 1, memory_order_relaxed);
       atomic_fetch_add_explicit(&table->deleted_flows, 1, memory_order_relaxed);
@@ -269,5 +296,6 @@ int flow_table_aging_cleanup(flow_table_t* table) {
   unsigned int available = 0;
   rte_hash_rcu_qsbr_dq_reclaim(table->hash_table, &freed, &pending, &available);
 
+  rte_spinlock_unlock(&table->write_lock);
   return 0;
 }

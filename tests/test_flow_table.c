@@ -278,7 +278,8 @@ static void test_flow_table_rcu_reclaim(void) {
       rte_get_tsc_cycles() - (entry_live_for_seconds * tsc_hz);
 
   // Run aging. This will delete the key from the hash table and queue to RCU.
-  assert(flow_table_aging_cleanup(table) == 0);
+  uint32_t next_idx = 0;
+  assert(flow_table_aging_cleanup_chunk(table, &next_idx, FLOW_TABLE_SIZE) == 0);
 
   // Verification: lookup should fail now
   flow_entry_t* found = NULL;
@@ -292,13 +293,15 @@ static void test_flow_table_rcu_reclaim(void) {
 
   // Thread 0 reports quiescent state
   flow_table_quiescent_state(table, 0);
-  assert(flow_table_aging_cleanup(table) == 0);
+  next_idx = 0;
+  assert(flow_table_aging_cleanup_chunk(table, &next_idx, FLOW_TABLE_SIZE) == 0);
   // Still not reclaimed because thread 1 has not reported quiescent state
   assert(rte_mempool_avail_count(table->flow_entry_pool) == after_add_avail);
 
   // Thread 1 reports quiescent state
   flow_table_quiescent_state(table, 1);
-  assert(flow_table_aging_cleanup(table) == 0);
+  next_idx = 0;
+  assert(flow_table_aging_cleanup_chunk(table, &next_idx, FLOW_TABLE_SIZE) == 0);
 
   // Now it must be reclaimed! Avail count should go back to init_avail.
   assert(rte_mempool_avail_count(table->flow_entry_pool) == init_avail);

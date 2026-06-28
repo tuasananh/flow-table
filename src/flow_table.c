@@ -5,8 +5,6 @@
 
 #include "flow_table.h"
 
-#include <asm-generic/errno-base.h>
-#include <generic/rte_cycles.h>
 #include <rte_branch_prediction.h>
 #include <rte_build_config.h>
 #include <rte_byteorder.h>
@@ -14,7 +12,6 @@
 #include <rte_hash.h>
 #include <rte_hash_crc.h>
 #include <rte_ip4.h>
-#include <rte_lcore.h>
 #include <rte_malloc.h>
 #include <rte_mbuf_core.h>
 #include <rte_mempool.h>

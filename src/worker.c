@@ -1,19 +1,13 @@
 #include "worker.h"
 
-#include <asm-generic/errno-base.h>
-#include <generic/rte_byteorder.h>
-#include <generic/rte_pause.h>
 #include <netinet/in.h>
 #include <rte_branch_prediction.h>
 #include <rte_build_config.h>
-#include <rte_byteorder.h>
-#include <rte_cycles.h>
 #include <rte_errno.h>
 #include <rte_ethdev.h>
 #include <rte_lcore.h>
 #include <rte_malloc.h>
 #include <rte_mbuf.h>
-#include <rte_mbuf_core.h>
 #include <rte_ring.h>
 #include <rte_ring_core.h>
 #include <stdatomic.h>

@@ -2,9 +2,7 @@
 
 #include <pthread.h>
 #include <stdatomic.h>
-#include <stdbool.h>
 #include <time.h>
-#include <unistd.h>
 
 #include "flow_table.h"
 

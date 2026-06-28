@@ -22,8 +22,8 @@
 #define DNS_PORT_BE RTE_BE16(53)
 
 worker_t* worker_new(uint8_t worker_id, unsigned int lcore_id,
-                     flow_table_t* flow_table, unsigned int ring_size,
-                     uint16_t tx_port_id) {
+                     flow_table_t* flow_table, spi_rule_engine_t* rule_engine,
+                     unsigned int ring_size, uint16_t tx_port_id) {
   if (flow_table == NULL) {
     rte_errno = EINVAL;
     return NULL;
@@ -53,6 +53,7 @@ worker_t* worker_new(uint8_t worker_id, unsigned int lcore_id,
   w->lcore_id = lcore_id;
   w->socket_id = socket_id;
   w->flow_table = flow_table;
+  w->rule_engine = rule_engine;
   w->tx_port_id = tx_port_id;
   atomic_init(&w->should_stop, false);
 
@@ -137,9 +138,36 @@ int worker_process_loop(void* arg) {
       // Extract 5-tuple flow key for classification and SPI rule matching
       flow_key_t key = extract_flow_key_from_mbuf(m);
 
+      // SPI Rule Engine Matching
+      spi_action_t action = SPI_ACTION_FORWARD;
+      char matched_rule_name[MAX_RULE_NAME_LENGTH] = "";
+      if (worker->rule_engine != NULL) {
+        action = spi_rule_engine_match(worker->rule_engine, &key, matched_rule_name, sizeof(matched_rule_name));
+      }
+
+      if (action == SPI_ACTION_DROP) {
+        worker->stats.rule_dropped_packets++;
+        rte_pktmbuf_free(m);
+        continue;
+      }
+
       classify_traffic(worker, &key);
 
-      // Default action: FORWARD (collect in burst array)
+      if (action == SPI_ACTION_LOG) {
+        char src_ip_str[16];
+        char dst_ip_str[16];
+        struct in_addr src_addr = {.s_addr = key.src_ip};
+        struct in_addr dst_addr = {.s_addr = key.dst_ip};
+        (void)inet_ntop(AF_INET, &src_addr, src_ip_str, sizeof(src_ip_str));
+        (void)inet_ntop(AF_INET, &dst_addr, dst_ip_str, sizeof(dst_ip_str));
+
+        RTE_LOG(INFO, USER1, "SPI MATCH LOG: [%s] Proto=%u %s:%u -> %s:%u\n",
+                matched_rule_name,
+                key.protocol,
+                src_ip_str, rte_be_to_cpu_16(key.src_port),
+                dst_ip_str, rte_be_to_cpu_16(key.dst_port));
+      }
+
       tx_bufs[tx_count++] = m;
     }
 

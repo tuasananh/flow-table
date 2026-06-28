@@ -26,6 +26,8 @@ enum {
   BURST_SIZE = 32,
   /** Size of worker ring buffer */
   RING_SIZE = 4096,
+  /** Max SPI Rule name length */
+  MAX_RULE_NAME_LENGTH = 64
 };
 
 #endif /* COMMON_H */

@@ -5,6 +5,7 @@
 #include <rte_ether.h>
 #include <rte_launch.h>
 #include <rte_lcore.h>
+#include <rte_malloc.h>
 #include <rte_mbuf.h>
 #include <rte_mbuf_core.h>
 #include <rte_mempool.h>
@@ -20,6 +21,7 @@
 #include "common.h"
 #include "dispatcher.h"
 #include "flow_table.h"
+#include "spi_rules.h"
 #include "worker.h"
 
 static volatile sig_atomic_t force_quit = 0;
@@ -93,7 +95,7 @@ static void init_port(uint16_t port_id, struct rte_mempool* mbuf_pool) {
 
 static int setup_workers(worker_t** workers, struct rte_ring** worker_rings,
                          uint16_t* num_workers, flow_table_t* table,
-                         uint16_t port_id) {
+                         spi_rule_engine_t* rule_engine, uint16_t port_id) {
   unsigned int lcore_id;
   uint16_t worker_idx = 0;
   RTE_LCORE_FOREACH_WORKER(lcore_id) {
@@ -101,8 +103,8 @@ static int setup_workers(worker_t** workers, struct rte_ring** worker_rings,
       break;
     }
 
-    workers[worker_idx] =
-        worker_new(worker_idx, lcore_id, table, RING_SIZE, port_id);
+    workers[worker_idx] = worker_new(worker_idx, lcore_id, table, rule_engine,
+                                     RING_SIZE, port_id);
     if (workers[worker_idx] == NULL) {
       (void)fprintf(stderr, "Cannot create worker context for index %u\n",
                     worker_idx);
@@ -131,7 +133,8 @@ static int setup_workers(worker_t** workers, struct rte_ring** worker_rings,
 
 static void print_telemetry(const dispatcher_stats_t* disp_stats,
                             worker_t** workers, uint16_t num_workers,
-                            flow_table_t* table) {
+                            flow_table_t* table,
+                            spi_rule_engine_t* rule_engine) {
   printf("\n=================== SYSTEM TELEMETRY ===================\n");
   printf("Dispatcher Stats:\n");
   printf("  Routed Packets:               %" PRIu64 "\n",
@@ -181,12 +184,32 @@ static void print_telemetry(const dispatcher_stats_t* disp_stats,
     printf("  Timeout Flows:                %" PRIu64 "\n",
            ft_stats.timeout_flows);
   }
+
+  if (rule_engine != NULL) {
+    printf("--------------------------------------------------------\n");
+    printf("SPI Rules Stats:\n");
+    spi_ruleset_t* active = atomic_load_explicit(&rule_engine->active_ruleset,
+                                                 memory_order_acquire);
+    if (active != NULL) {
+      for (uint32_t i = 0; i < active->num_rules; i++) {
+        spi_rule_t* r = &active->rules[i];
+        uint64_t hits =
+            atomic_load_explicit(&r->hit_count, memory_order_relaxed);
+        printf("  Rule [%s]: Hits = %" PRIu64 "\n", r->name, hits);
+      }
+    }
+  }
+
   printf("========================================================\n");
 }
 
 static void clean_resources(worker_t** workers, uint16_t num_workers,
-                            flow_table_t* table,
-                            struct rte_mempool* mbuf_pool) {
+                            flow_table_t* table, spi_rule_engine_t* rule_engine,
+                            struct rte_mempool* mbuf_pool, uint16_t port_id) {
+  // Stop and close the ethernet port first before freeing memory pools
+  (void)rte_eth_dev_stop(port_id);
+  (void)rte_eth_dev_close(port_id);
+
   for (uint16_t i = 0; i < num_workers; i++) {
     if (workers[i] != NULL) {
       worker_free(workers[i]);
@@ -195,6 +218,10 @@ static void clean_resources(worker_t** workers, uint16_t num_workers,
   if (table != NULL) {
     flow_table_free(table);
   }
+  if (rule_engine != NULL) {
+    spi_rule_engine_free(rule_engine);
+  }
+
   if (mbuf_pool != NULL) {
     rte_mempool_free(mbuf_pool);
   }
@@ -237,6 +264,8 @@ int main(int argc, char** argv) {
 
   app_args_t app_args;
   if (parse_app_args(argc, argv, &app_args) < 0) {
+    (void)rte_eth_dev_stop(port_id);
+    (void)rte_eth_dev_close(port_id);
     rte_mempool_free(mbuf_pool);
     rte_exit(EXIT_FAILURE, "Invalid application arguments\n");
   }
@@ -254,12 +283,27 @@ int main(int argc, char** argv) {
     rte_exit(EXIT_FAILURE, "Flow table creation failed\n");
   }
 
+  spi_rule_engine_t* rule_engine = spi_rule_engine_new();
+  if (rule_engine == NULL) {
+    flow_table_free(table);
+    rte_mempool_free(mbuf_pool);
+    rte_exit(EXIT_FAILURE, "Rule engine creation failed\n");
+  }
+
+  if (spi_rule_engine_load_rules(rule_engine, "rules.cfg") < 0) {
+    printf(
+        "Warning: Cannot load rules.cfg. SPI filtering will be bypass-only.\n");
+  } else {
+    printf("Loaded SPI rules from rules.cfg successfully.\n");
+  }
+
   worker_t* workers[MAX_WORKERS] = {NULL};
   struct rte_ring* worker_rings[MAX_WORKERS] = {NULL};
 
   if (setup_workers(workers, worker_rings, &app_args.num_workers, table,
-                    port_id) < 0) {
-    clean_resources(workers, app_args.num_workers, table, mbuf_pool);
+                    rule_engine, port_id) < 0) {
+    clean_resources(workers, app_args.num_workers, table, rule_engine,
+                    mbuf_pool, port_id);
     rte_exit(EXIT_FAILURE, "Worker initialization failed\n");
   }
 
@@ -275,14 +319,16 @@ int main(int argc, char** argv) {
                      socket_id, dispatcher_rcu_thread_id);
 
   if (dispatcher == NULL) {
-    clean_resources(workers, app_args.num_workers, table, mbuf_pool);
+    clean_resources(workers, app_args.num_workers, table, rule_engine,
+                    mbuf_pool, port_id);
     rte_exit(EXIT_FAILURE, "Dispatcher initialization failed\n");
   }
 
   // Start flow aging thread
   if (aging_thread_start(table) != 0) {
     dispatcher_free(dispatcher);
-    clean_resources(workers, app_args.num_workers, table, mbuf_pool);
+    clean_resources(workers, app_args.num_workers, table, rule_engine,
+                    mbuf_pool, port_id);
     rte_exit(EXIT_FAILURE, "Cannot create aging thread\n");
   }
 
@@ -301,9 +347,11 @@ int main(int argc, char** argv) {
 
   rte_eal_mp_wait_lcore();
 
-  print_telemetry(&dispatcher->stats, workers, app_args.num_workers, table);
+  print_telemetry(&dispatcher->stats, workers, app_args.num_workers, table,
+                  rule_engine);
   dispatcher_free(dispatcher);
-  clean_resources(workers, app_args.num_workers, table, mbuf_pool);
+  clean_resources(workers, app_args.num_workers, table, rule_engine, mbuf_pool,
+                  port_id);
   rte_eal_cleanup();
 
   printf("Application exited gracefully.\n");

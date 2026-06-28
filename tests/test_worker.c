@@ -56,7 +56,7 @@ static void test_worker_lifecycle(void) {
   // Create a worker on lcore 0 (or next lcore if available)
   unsigned int lcore_id = rte_lcore_id();
   const unsigned int RING_SIZE = 1024;
-  worker_t* worker = worker_new(0, lcore_id, table, RING_SIZE, 0);
+  worker_t* worker = worker_new(0, lcore_id, table, NULL, RING_SIZE, 0);
 
   verify_worker_properties(worker, lcore_id, table);
   verify_worker_initial_stats(worker);
@@ -74,17 +74,17 @@ static void test_worker_invalid_params(void) {
   assert(table != NULL);
 
   // 1. Invalid ring size (not power of 2)
-  worker_t* w1 = worker_new(0, rte_lcore_id(), table, 1000, 0);
+  worker_t* w1 = worker_new(0, rte_lcore_id(), table, NULL, 1000, 0);
   assert(w1 == NULL);
   assert(rte_errno == EINVAL);
 
   // 2. NULL flow table
-  worker_t* w2 = worker_new(0, rte_lcore_id(), NULL, 1024, 0);
+  worker_t* w2 = worker_new(0, rte_lcore_id(), NULL, NULL, 1024, 0);
   assert(w2 == NULL);
   assert(rte_errno == EINVAL);
 
   // 3. Invalid port ID
-  worker_t* w3 = worker_new(0, rte_lcore_id(), table, 1024, 999);
+  worker_t* w3 = worker_new(0, rte_lcore_id(), table, NULL, 1024, 999);
   assert(w3 == NULL);
   assert(rte_errno == ENODEV);
 
@@ -98,7 +98,7 @@ static void test_worker_thread_termination(void) {
 
   unsigned int worker_lcore = 1;
   if (rte_lcore_is_enabled(worker_lcore)) {
-    worker_t* worker = worker_new(0, worker_lcore, table, 1024, 0);
+    worker_t* worker = worker_new(0, worker_lcore, table, NULL, 1024, 0);
     assert(worker != NULL);
 
     int ret = rte_eal_remote_launch(worker_process_loop, worker, worker_lcore);
@@ -127,7 +127,7 @@ static void test_worker_packet_processing(void) {
 
   unsigned int worker_lcore = 1;
   if (rte_lcore_is_enabled(worker_lcore)) {
-    worker_t* worker = worker_new(0, worker_lcore, table, 1024, 0);
+    worker_t* worker = worker_new(0, worker_lcore, table, NULL, 1024, 0);
     assert(worker != NULL);
 
     struct rte_mbuf* m = rte_pktmbuf_alloc(pool);

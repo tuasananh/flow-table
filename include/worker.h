@@ -54,6 +54,8 @@ typedef struct worker_stats {
   uint64_t traffic[TRAFFIC_TYPE_COUNT];
 } __rte_cache_aligned worker_stats_t;
 
+#include "spi_rules.h"
+
 /**
  * @struct worker
  * @brief Structure encapsulating the configuration and state of a worker lcore.
@@ -72,6 +74,8 @@ typedef struct worker {
   struct rte_ring* rx_ring;
   /** Reference to the shared flow table instance */
   flow_table_t* flow_table;
+  /** Reference to the shared rule engine instance */
+  spi_rule_engine_t* rule_engine;
 
   /** Atomic flag indicator to stop packet processing loop */
   atomic_bool should_stop;
@@ -89,13 +93,14 @@ typedef struct worker {
  * @param worker_id The designated index of the worker.
  * @param lcore_id The target logical core ID to pin the worker thread.
  * @param flow_table Pointer to the shared flow table instance.
+ * @param rule_engine Pointer to the shared rules engine instance.
  * @param ring_size Size of the SPSC packet ring (must be a power of 2).
  * @param tx_port_id The assigned TX port ID.
  * @return Pointer to the allocated worker context, or NULL on failure.
  */
 worker_t* worker_new(uint8_t worker_id, unsigned int lcore_id,
-                     flow_table_t* flow_table, unsigned int ring_size,
-                     uint16_t tx_port_id);
+                     flow_table_t* flow_table, spi_rule_engine_t* rule_engine,
+                     unsigned int ring_size, uint16_t tx_port_id);
 
 /**
  * @brief Safely release the worker context and its ring buffer resources.

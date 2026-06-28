@@ -1,0 +1,28 @@
+Diagnostics:
+  # Enable all built-in clangd tweaks and warnings
+  UnusedIncludes: Strict
+  MissingIncludes: Strict
+  Includes:
+    IgnoreHeader:
+      - ".*bits/.*"
+      - ".*asm-generic/.*"
+      - ".*generic/.*"
+  ClangTidy:
+    # Explicitly turn on clang-tidy inside the LSP
+    Add:
+      [
+        "bugprone-*",
+        "cert-*",
+        "clang-analyzer-*",
+        "concurrency-*",
+        "misc-*",
+        "performance-*",
+        "readability-*"
+      ]
+
+    Remove:
+      [
+        "readability-identifier-length",
+        "readability-function-cognitive-complexity",
+        "bugprone-easily-swappable-parameters"
+      ]

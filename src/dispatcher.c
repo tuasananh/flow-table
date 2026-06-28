@@ -15,6 +15,7 @@
 #include <rte_ring.h>
 #include <rte_ring_core.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -108,6 +109,10 @@ int dispatch_packet_burst(dispatcher_t* dispatcher, struct rte_mbuf** pkts,
         continue;
       }
     }
+
+    atomic_fetch_add_explicit(&entries[i]->pkt_count, 1, memory_order_relaxed);
+    atomic_fetch_add_explicit(&entries[i]->byte_count, pkts[i]->pkt_len,
+                              memory_order_relaxed);
 
     int err = rte_ring_enqueue(dispatcher->worker_rings[worker_id], pkts[i]);
     if (unlikely(err < 0)) {

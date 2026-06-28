@@ -125,13 +125,13 @@ int dispatch_packet_burst(dispatcher_t* dispatcher, struct rte_mbuf** pkts,
 }
 
 void dispatcher_loop(dispatcher_t* dispatcher,
-                     volatile sig_atomic_t const* force_quit) {
+                     volatile _Atomic sig_atomic_t const* force_quit) {
   // Register dispatcher thread with RCU QSBR context
   (void)flow_table_register_thread(dispatcher->table,
                                    dispatcher->rcu_thread_id);
   flow_table_thread_online(dispatcher->table, dispatcher->rcu_thread_id);
 
-  while (*force_quit == 0) {
+  while (atomic_load_explicit(force_quit, memory_order_relaxed) == 0) {
     struct rte_mbuf* bufs[BURST_SIZE];
     const uint16_t nb_rx =
         rte_eth_rx_burst(dispatcher->rx_port_id, 0, bufs, BURST_SIZE);
@@ -143,6 +143,7 @@ void dispatcher_loop(dispatcher_t* dispatcher,
     // Report quiescent state to RCU
     flow_table_quiescent_state(dispatcher->table, dispatcher->rcu_thread_id);
   }
+
 
   flow_table_thread_offline(dispatcher->table, dispatcher->rcu_thread_id);
   (void)flow_table_unregister_thread(dispatcher->table,

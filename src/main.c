@@ -2,6 +2,7 @@
 #include <rte_eal.h>
 #include <rte_lcore.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -10,11 +11,11 @@
 #include "dispatcher.h"
 #include "telemetry.h"
 
-static volatile sig_atomic_t force_quit = 0;
+static volatile _Atomic sig_atomic_t force_quit = 0;
 
 static void handle_signal(int sig) {
   if (sig == SIGINT || sig == SIGTERM) {
-    force_quit = 1;
+    atomic_store_explicit(&force_quit, 1, memory_order_relaxed);
   }
 }
 

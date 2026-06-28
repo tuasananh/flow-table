@@ -9,6 +9,8 @@
 #include <signal.h>
 #include <stdint.h>
 
+#include <stdatomic.h>
+
 #include "flow_table.h"
 
 /**
@@ -103,6 +105,6 @@ int dispatch_packet_burst(dispatcher_t* dispatcher, struct rte_mbuf** pkts,
  * @param force_quit Pointer to volatile signal flag to quit execution.
  */
 void dispatcher_loop(dispatcher_t* dispatcher,
-                     volatile sig_atomic_t const* force_quit);
+                     volatile _Atomic sig_atomic_t const* force_quit);
 
 #endif /* DISPATCHER_H */

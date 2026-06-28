@@ -21,6 +21,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
+#include "common.h"
 #include "flow_table.h"
 #include "test_common.h"
 #include "worker.h"
@@ -49,7 +50,7 @@ static void verify_worker_initial_stats(const worker_t* worker) {
 }
 
 static void test_worker_lifecycle(void) {
-  flow_table_t* table = flow_table_new(SOCKET_ID_ANY);
+  flow_table_t* table = flow_table_new(SOCKET_ID_ANY, DEFAULT_TIMEOUT_SEC);
   assert(table != NULL);
 
   // Create a worker on lcore 0 (or next lcore if available)
@@ -69,7 +70,7 @@ static void test_worker_lifecycle(void) {
 }
 
 static void test_worker_invalid_params(void) {
-  flow_table_t* table = flow_table_new(SOCKET_ID_ANY);
+  flow_table_t* table = flow_table_new(SOCKET_ID_ANY, DEFAULT_TIMEOUT_SEC);
   assert(table != NULL);
 
   // 1. Invalid ring size (not power of 2)
@@ -92,7 +93,7 @@ static void test_worker_invalid_params(void) {
 }
 
 static void test_worker_thread_termination(void) {
-  flow_table_t* table = flow_table_new(SOCKET_ID_ANY);
+  flow_table_t* table = flow_table_new(SOCKET_ID_ANY, DEFAULT_TIMEOUT_SEC);
   assert(table != NULL);
 
   unsigned int worker_lcore = 1;
@@ -117,7 +118,7 @@ static void test_worker_thread_termination(void) {
 }
 
 static void test_worker_packet_processing(void) {
-  flow_table_t* table = flow_table_new(SOCKET_ID_ANY);
+  flow_table_t* table = flow_table_new(SOCKET_ID_ANY, DEFAULT_TIMEOUT_SEC);
   assert(table != NULL);
 
   struct rte_mempool* pool = rte_pktmbuf_pool_create(

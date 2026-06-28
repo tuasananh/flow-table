@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "common.h"
 #include "flow_table.h"
 #include "test_common.h"
 
@@ -205,7 +206,7 @@ static void test_extract_tcp_with_options(struct rte_mempool* pool) {
 }
 
 static void test_flow_table_lifecycle(void) {
-  flow_table_t* table = flow_table_new(SOCKET_ID_ANY);
+  flow_table_t* table = flow_table_new(SOCKET_ID_ANY, DEFAULT_TIMEOUT_SEC);
   assert(table != NULL);
 
   flow_table_stats_t stats;
@@ -246,7 +247,7 @@ static void test_flow_table_lifecycle(void) {
 }
 
 static void test_flow_table_rcu_reclaim(void) {
-  flow_table_t* table = flow_table_new(SOCKET_ID_ANY);
+  flow_table_t* table = flow_table_new(SOCKET_ID_ANY, DEFAULT_TIMEOUT_SEC);
   assert(table != NULL);
 
   // Register threads 0 and 1
@@ -311,7 +312,7 @@ static void test_flow_table_rcu_reclaim(void) {
 }
 
 static void test_flow_table_lookup_bulk(void) {
-  flow_table_t* table = flow_table_new(SOCKET_ID_ANY);
+  flow_table_t* table = flow_table_new(SOCKET_ID_ANY, DEFAULT_TIMEOUT_SEC);
   assert(table != NULL);
 
   // Register worker thread 0

@@ -106,7 +106,6 @@ static int setup_workers(worker_t** workers, struct rte_ring** worker_rings,
       break;
     }
 
-    const unsigned int RING_SIZE = 4096;
     workers[worker_idx] =
         worker_new(worker_idx, lcore_id, table, RING_SIZE, port_id);
     if (workers[worker_idx] == NULL) {

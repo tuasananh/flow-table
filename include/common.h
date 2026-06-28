@@ -16,14 +16,16 @@ enum {
   DEFAULT_TIMEOUT_SEC = 5,
   /** Maximum capacity of the flow table (number of active flow entries) */
   FLOW_TABLE_SIZE = (1 << 20),
-  /** Size of the RCU reclamation buffer used for safe lock-free memory freeing */
+  /** Size of the RCU buffer used for safe lock-free memory freeing */
   RCU_RECLAIM_BUFFER_SIZE = (1 << 10),
-  /** Total size of the flow entry mempool (table capacity + RCU buffer capacity) */
+  /** Total size of the flow entry mempool */
   MEMPOOL_SIZE = (FLOW_TABLE_SIZE + RCU_RECLAIM_BUFFER_SIZE),
   /** Per-lcore cache size for flow entry mempool allocations */
   MEMPOOL_CACHE_SIZE = 64,
   /** Number of packets processed in a single RX/TX burst */
-  BURST_SIZE = 32
+  BURST_SIZE = 32,
+  /** Size of worker ring buffer */
+  RING_SIZE = 4096,
 };
 
 #endif /* COMMON_H */

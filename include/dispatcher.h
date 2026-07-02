@@ -107,4 +107,12 @@ int dispatch_packet_burst(dispatcher_t* dispatcher, struct rte_mbuf** pkts,
 void dispatcher_loop(dispatcher_t* dispatcher,
                      volatile _Atomic sig_atomic_t const* force_quit);
 
+/**
+ * @brief Reset the dispatcher's statistics counters to 0.
+ *
+ * @param dispatcher Pointer to the dispatcher instance.
+ */
+void dispatcher_clear_stats(dispatcher_t* dispatcher);
+
 #endif /* DISPATCHER_H */
+

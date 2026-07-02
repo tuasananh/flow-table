@@ -3,11 +3,12 @@
 
 #include <rte_mempool.h>
 #include <rte_ring_core.h>
+#include <signal.h>
+#include <stdatomic.h>
+#include <stdbool.h>
 #include <stdint.h>
 
-#include "app_args.h"
 #include "common.h"
-#include "dispatcher.h"
 #include "flow_table.h"
 #include "spi_rules.h"
 #include "worker.h"
@@ -17,67 +18,97 @@
  * @brief Context structure managing the lifecycle of all FlowTable runtime
  * components.
  */
+typedef struct app app_t;
+
+/**
+ * @struct app_telemetry
+ * @brief Snapshot of all application metrics and topology.
+ */
 typedef struct {
-  /** Assigned Ethernet port ID */
-  uint16_t port_id;
-  /** Global mbuf packet pool */
-  struct rte_mempool* mbuf_pool;
-  /** Active packet flow table context */
-  flow_table_t* flow_table;
-  /** Shallow Packet Inspection rule engine context */
+  uint16_t num_workers;
+  uint64_t total_rx_packets;
+  uint64_t total_tx_packets;
+  uint64_t total_rule_dropped;
+  uint64_t total_tx_dropped;
+  uint64_t total_bytes;
+  uint64_t dispatcher_ring_dropped;
+  uint64_t dispatcher_routed_packets;
+
+  flow_table_stats_t flow_table_stats;
+  bool flow_table_stats_valid;
+
+  struct {
+    uint8_t worker_id;
+    unsigned int lcore_id;
+    worker_stats_t stats;
+  } workers[MAX_WORKERS];
+
   spi_rule_engine_t* rule_engine;
-  /** Array of active worker contexts */
-  worker_t* workers[MAX_WORKERS];
-  /** Array of packet rings assigned to each worker */
-  struct rte_ring* worker_rings[MAX_WORKERS];
-  /** Active packet dispatcher context */
-  dispatcher_t* dispatcher;
-} app_t;
+} app_telemetry_t;
 
 /**
  * @brief Allocate, configure, and initialize the application context.
  *
- * Internally sets up the mempool, port configurations, flow table, SPI rules
- * engine, worker groups, and the dispatcher. If any initialization step fails,
- * it automatically frees all previously allocated sub-components.
+ * Parses argc/argv for application options, then sets up the mempool, port
+ * configurations, flow table, SPI rules engine, worker groups, and the
+ * dispatcher. If any initialization step fails, it automatically frees all
+ * previously allocated sub-components and exit out of the app.
  *
- * @param args Pointer to parsed application arguments.
- * @param port_id Ethernet port ID to configure.
+ * @param argc      Argument count (after EAL arguments have been consumed).
+ * @param argv      Argument vector (after EAL arguments have been consumed).
+ * @param force_quit Pointer to the global atomic shutdown flag.
  * @return Pointer to the allocated app context, or NULL on setup failure.
  */
-app_t* app_create(const app_args_t* args, uint16_t port_id);
+app_t* app_create(int argc, char** argv,
+                  volatile _Atomic sig_atomic_t* force_quit);
 
 /**
- * @brief Launch workers and background control threads.
+ * @brief Run the application for its full lifetime.
  *
- * Starts the flow aging thread and launches remote worker threads via EAL.
- *
- * @param app Pointer to the application context.
- * @param num_workers Number of workers to launch.
- * @return 0 on success, negative error code on failure.
- */
-int app_start(app_t* app, uint16_t num_workers);
-
-/**
- * @brief Signals workers to exit, waits for them, and stops control threads.
- *
- * Stops the flow aging thread, triggers workers termination flags, and waits
- * for workers to complete execution.
+ * Launches worker lcores, the flow aging thread, and the TUI thread, then
+ * blocks on the dispatcher loop until force_quit is set. On return, all
+ * threads have been stopped and joined — the application is ready for
+ * app_free().
  *
  * @param app Pointer to the application context.
- * @param num_workers Number of workers in the group.
+ * @return 0 on clean shutdown, negative error code on failure.
  */
-void app_stop(app_t* app, uint16_t num_workers);
+int app_run(app_t* app);
 
 /**
  * @brief Free all EAL resources of the application context in safe order.
  *
  * Closes the ethernet port and frees heap allocations (dispatcher, flow table,
- * rule engine, workers, mempool).
+ * rule engine, workers, mempool). Must be called after app_run() returns.
  *
  * @param app Pointer to the application context.
- * @param num_workers Number of workers to free.
  */
-void app_free(app_t* app, uint16_t num_workers);
+void app_free(app_t* app);
+
+void app_print_telemetry(app_t* app);
+
+/**
+ * @brief Populate a thread-safe snapshot of system-wide telemetry.
+ *
+ * @param app       Pointer to the application context.
+ * @param telemetry Pointer to the destination telemetry structure.
+ */
+void app_get_telemetry(const app_t* app, app_telemetry_t* telemetry);
+
+/**
+ * @brief Reset statistics counters for workers and dispatcher.
+ *
+ * @param app Pointer to the application context.
+ */
+void app_reset_stats(app_t* app);
+
+/**
+ * @brief Thread-safe reload of the SPI rule engine configuration.
+ *
+ * @param app      Pointer to the application context.
+ * @param filepath Path to the rule configuration file.
+ * @return 0 on success, negative error code on failure.
+ */
+int app_reload_rules(app_t* app, const char* filepath);
 
 #endif /* APP_H */

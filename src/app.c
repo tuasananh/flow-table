@@ -1,6 +1,8 @@
 #include "app.h"
 
+#include <inttypes.h>
 #include <rte_build_config.h>
+#include <rte_common.h>
 #include <rte_ethdev.h>
 #include <rte_ether.h>
 #include <rte_launch.h>
@@ -9,16 +11,104 @@
 #include <rte_mbuf.h>
 #include <rte_mbuf_core.h>
 #include <rte_mempool.h>
+#include <rte_ring_core.h>
+#include <signal.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "aging.h"
-#include "app_args.h"
+#include "common.h"
 #include "dispatcher.h"
 #include "flow_table.h"
 #include "spi_rules.h"
+#include "tui.h"
 #include "worker.h"
+
+// ---------------------------------------------------------------------------
+// app_args — private to this translation unit
+// ---------------------------------------------------------------------------
+
+typedef struct {
+  uint16_t num_workers;
+  uint64_t flow_timeout_seconds;
+} app_args_t;
+
+static void print_usage(const char* prgname) {
+  printf(
+      "%s [EAL options] -- [-w <num>] [-t <sec>]\n"
+      "  -w <num>: Number of worker threads to spawn (default 4)\n"
+      "  -t <sec>: Flow inactivity timeout in seconds (default 5)\n",
+      prgname);
+}
+
+static int app_parse_args(int argc, char** argv, app_args_t* out_args) {
+  const int decimal_base = 10;
+  out_args->num_workers = DEFAULT_WORKERS;
+  out_args->flow_timeout_seconds = DEFAULT_TIMEOUT_SEC;
+
+  for (int i = 1; i < argc; i++) {
+    if (strcmp(argv[i], "-w") == 0) {
+      if (i + 1 >= argc) {
+        (void)fprintf(stderr, "Error: -w option requires an argument\n");
+        return -1;
+      }
+      char* endptr;
+      long val = strtol(argv[++i], &endptr, decimal_base);
+      if (*endptr != '\0' || val < 1 || val > MAX_WORKERS) {
+        (void)fprintf(stderr, "Error: workers must be between 1 and %d\n",
+                      MAX_WORKERS);
+        return -1;
+      }
+      out_args->num_workers = (uint16_t)val;
+    } else if (strcmp(argv[i], "-t") == 0) {
+      if (i + 1 >= argc) {
+        (void)fprintf(stderr, "Error: -t option requires an argument\n");
+        return -1;
+      }
+      char* endptr;
+      long val = strtol(argv[++i], &endptr, decimal_base);
+      if (*endptr != '\0' || val < 1 || val > MAX_TIMEOUT_SEC) {
+        (void)fprintf(stderr,
+                      "Error: timeout must be between 1 and %d seconds\n",
+                      MAX_TIMEOUT_SEC);
+        return -1;
+      }
+      out_args->flow_timeout_seconds = (uint64_t)val;
+    } else {
+      print_usage(argv[0]);
+      return -1;
+    }
+  }
+  return 0;
+}
+
+struct app {
+  /** Assigned Ethernet port ID */
+  uint16_t port_id;
+  /** Global mbuf packet pool */
+  struct rte_mempool* mbuf_pool;
+  /** Active packet flow table context */
+  flow_table_t* flow_table;
+  /** Shallow Packet Inspection rule engine context */
+  spi_rule_engine_t* rule_engine;
+  /** Array of active worker contexts */
+  worker_t* workers[MAX_WORKERS];
+  /** Array of packet rings assigned to each worker */
+  struct rte_ring* worker_rings[MAX_WORKERS];
+  /** Active packet dispatcher context */
+  dispatcher_t* dispatcher;
+  /** ncurses TUI context (NULL if TUI failed to start) */
+  tui_t* tui;
+  /** Pointer to the global atomic shutdown flag owned by main */
+  volatile _Atomic sig_atomic_t* force_quit;
+};
+
+// ---------------------------------------------------------------------------
+// Port initialisation
+// ---------------------------------------------------------------------------
 
 static int local_init_port(uint16_t port_id, struct rte_mempool* mbuf_pool) {
   struct rte_eth_conf port_conf = {
@@ -33,7 +123,6 @@ static int local_init_port(uint16_t port_id, struct rte_mempool* mbuf_pool) {
     return ret;
   }
 
-  // Setup RX Queue
   for (uint16_t q = 0; q < nb_rx_queues; q++) {
     const uint16_t nb_rx_desc = 1024;
     ret =
@@ -44,7 +133,6 @@ static int local_init_port(uint16_t port_id, struct rte_mempool* mbuf_pool) {
     }
   }
 
-  // Setup TX Queue
   for (uint16_t q = 0; q < nb_tx_queues; q++) {
     const uint16_t nb_tx_desc = 1024;
     ret = rte_eth_tx_queue_setup(port_id, q, nb_tx_desc,
@@ -54,13 +142,11 @@ static int local_init_port(uint16_t port_id, struct rte_mempool* mbuf_pool) {
     }
   }
 
-  // Start the port
   ret = rte_eth_dev_start(port_id);
   if (ret < 0) {
     return ret;
   }
 
-  // Enable promiscuous mode
   ret = rte_eth_promiscuous_enable(port_id);
   if (ret < 0) {
     return ret;
@@ -69,18 +155,34 @@ static int local_init_port(uint16_t port_id, struct rte_mempool* mbuf_pool) {
   return 0;
 }
 
-app_t* app_create(const app_args_t* args, uint16_t port_id) {
+// ---------------------------------------------------------------------------
+// app_create
+// ---------------------------------------------------------------------------
+
+app_t* app_create(int argc, char** argv,
+                  volatile _Atomic sig_atomic_t* force_quit) {
+  app_args_t args;
+  if (app_parse_args(argc, argv, &args) < 0) {
+    return NULL;
+  }
+
   int socket_id = (int)rte_socket_id();
 
   app_t* app =
       rte_zmalloc_socket("app", sizeof(app_t), RTE_CACHE_LINE_SIZE, socket_id);
   if (app == NULL) {
-    return NULL;
+    rte_exit(EXIT_FAILURE, "Cannot allocate app.\n");
   }
 
-  app->port_id = port_id;
+  uint16_t nb_ports = rte_eth_dev_count_avail();
 
-  // Create mbuf pool
+  if (nb_ports == 0) {
+    rte_exit(EXIT_FAILURE, "No Ethernet ports found\n");
+  }
+
+  app->port_id = 0;
+  app->force_quit = force_quit;
+
   const uint32_t POOL_SIZE = 16384;
   const uint32_t CACHE_SIZE = 128;
   app->mbuf_pool =
@@ -88,28 +190,25 @@ app_t* app_create(const app_args_t* args, uint16_t port_id) {
                               RTE_MBUF_DEFAULT_BUF_SIZE, socket_id);
   if (app->mbuf_pool == NULL) {
     rte_free(app);
-    return NULL;
+    rte_exit(EXIT_FAILURE, "Failed to allocate mbuf pool\n");
   }
 
-  // Initialize Ethernet Port
-  if (local_init_port(port_id, app->mbuf_pool) < 0) {
+  if (local_init_port(app->port_id, app->mbuf_pool) < 0) {
     rte_mempool_free(app->mbuf_pool);
     rte_free(app);
-    return NULL;
+    rte_exit(EXIT_FAILURE, "Failed to init port\n");
   }
 
-  // Create Flow Table
-  app->flow_table = flow_table_new(socket_id, args->flow_timeout_seconds);
+  app->flow_table = flow_table_new(socket_id, args.flow_timeout_seconds);
   if (app->flow_table == NULL) {
-    app_free(app, 0);
-    return NULL;
+    app_free(app);
+    rte_exit(EXIT_FAILURE, "Failed to init flow table\n");
   }
 
-  // Create SPI Rules Engine
   app->rule_engine = spi_rule_engine_new();
   if (app->rule_engine == NULL) {
-    app_free(app, 0);
-    return NULL;
+    app_free(app);
+    rte_exit(EXIT_FAILURE, "Failed to init rule engine\n");
   }
   if (spi_rule_engine_load_rules(app->rule_engine, "rules.cfg") < 0) {
     printf(
@@ -118,33 +217,36 @@ app_t* app_create(const app_args_t* args, uint16_t port_id) {
     printf("Loaded SPI rules from rules.cfg successfully.\n");
   }
 
-  // Initialize Worker Groups
-  uint16_t num_workers_to_init = args->num_workers;
+  uint16_t num_workers_to_init = args.num_workers;
   if (worker_group_init(app->workers, app->worker_rings, &num_workers_to_init,
-                        app->flow_table, app->rule_engine, port_id) < 0) {
-    app_free(app, num_workers_to_init);
-    return NULL;
+                        app->flow_table, app->rule_engine, app->port_id) < 0) {
+    app_free(app);
+    rte_exit(EXIT_FAILURE, "Failed to init workers\n");
   }
 
-  // Create Dispatcher
   unsigned int dispatcher_rcu_thread_id = num_workers_to_init;
   app->dispatcher =
       dispatcher_new(app->flow_table, app->worker_rings, num_workers_to_init,
-                     port_id, socket_id, dispatcher_rcu_thread_id);
+                     app->port_id, socket_id, dispatcher_rcu_thread_id);
   if (app->dispatcher == NULL) {
-    app_free(app, num_workers_to_init);
-    return NULL;
+    app_free(app);
+    rte_exit(EXIT_FAILURE, "Failed to init dispatcher\n");
   }
 
   return app;
 }
 
-int app_start(app_t* app, uint16_t num_workers) {
+// ---------------------------------------------------------------------------
+// app_run — blocks for the full application lifetime
+// ---------------------------------------------------------------------------
+
+int app_run(app_t* app) {
   if (app == NULL) {
     return -EINVAL;
   }
 
-  // Launch workers
+  uint16_t num_workers = app->dispatcher->num_workers;
+
   for (uint16_t i = 0; i < num_workers; i++) {
     int ret = rte_eal_remote_launch(worker_process_loop, app->workers[i],
                                     app->workers[i]->lcore_id);
@@ -154,61 +256,63 @@ int app_start(app_t* app, uint16_t num_workers) {
     printf("Worker %u launched on lcore %u\n", i, app->workers[i]->lcore_id);
   }
 
-  // Start aging thread
   if (aging_thread_start(app->flow_table) != 0) {
     return -EFAULT;
   }
 
+  app->tui = tui_new(app, app->force_quit);
+  if (app->tui == NULL) {
+    printf("Warning: TUI initialization failed. Running in headless mode.\n");
+  }
+
+  // Block until force_quit is set
+  dispatcher_loop(app->dispatcher, app->force_quit);
+
+  // Shutdown sequence
+  tui_free(app->tui);
+  app->tui = NULL;
+
+  aging_thread_stop();
+
+  worker_group_shutdown(app->workers, num_workers);
+  rte_eal_mp_wait_lcore();
+
   return 0;
 }
 
-void app_stop(app_t* app, uint16_t num_workers) {
+// ---------------------------------------------------------------------------
+// app_free
+// ---------------------------------------------------------------------------
+
+void app_free(app_t* app) {
   if (app == NULL) {
     return;
   }
 
-  // Stop flow aging thread
-  aging_thread_stop();
+  uint16_t num_workers =
+      (app->dispatcher != NULL) ? app->dispatcher->num_workers : 0;
 
-  // Stop worker threads
-  worker_group_shutdown(app->workers, num_workers);
-
-  // Wait for worker threads to complete
-  rte_eal_mp_wait_lcore();
-}
-
-void app_free(app_t* app, uint16_t num_workers) {
-  if (app == NULL) {
-    return;
-  }
-
-  // Stop and close ethernet port first to release descriptors and halt drivers
   (void)rte_eth_dev_stop(app->port_id);
   (void)rte_eth_dev_close(app->port_id);
 
-  // Free dispatcher
   if (app->dispatcher != NULL) {
     dispatcher_free(app->dispatcher);
   }
 
-  // Free workers
   for (uint16_t i = 0; i < num_workers; i++) {
     if (app->workers[i] != NULL) {
       worker_free(app->workers[i]);
     }
   }
 
-  // Free flow table
   if (app->flow_table != NULL) {
     flow_table_free(app->flow_table);
   }
 
-  // Free rule engine
   if (app->rule_engine != NULL) {
     spi_rule_engine_free(app->rule_engine);
   }
 
-  // Print mempool availability before freeing it
   if (app->mbuf_pool != NULL) {
     unsigned int avail = rte_mempool_avail_count(app->mbuf_pool);
     printf("Mempool availability on exit: %u / %u (in-use: %u)\n", avail,
@@ -216,10 +320,150 @@ void app_free(app_t* app, uint16_t num_workers) {
     rte_mempool_free(app->mbuf_pool);
   }
 
-  // Dump DPDK malloc stats to verify EAL heap cleanup
   printf("\n--- DPDK Heap Stats on Exit ---\n");
   rte_malloc_dump_stats(stdout, NULL);
   printf("--------------------------------\n");
 
   rte_free(app);
+}
+
+void app_print_telemetry(app_t* app) {
+  if (app == NULL) {
+    return;
+  }
+
+  app_telemetry_t telemetry;
+  app_get_telemetry(app, &telemetry);
+
+  printf("\n=================== SYSTEM TELEMETRY ===================\n");
+  printf("Dispatcher Stats:\n");
+  printf("  Routed Packets:               %" PRIu64 "\n",
+         telemetry.dispatcher_routed_packets);
+  printf("  Ring Full Dropped Packets:    %" PRIu64 "\n",
+         telemetry.dispatcher_ring_dropped);
+  printf("--------------------------------------------------------\n");
+
+  for (uint16_t i = 0; i < telemetry.num_workers; i++) {
+    const worker_stats_t* stats = &telemetry.workers[i].stats;
+    printf("Worker %u (lcore %u) Stats:\n", i, telemetry.workers[i].lcore_id);
+    printf("  Received Packets:             %" PRIu64 "\n",
+           stats->received_packets);
+    printf("  Forwarded Packets:            %" PRIu64 "\n",
+           stats->forwarded_packets);
+    printf("  Rule Dropped Packets:         %" PRIu64 "\n",
+           stats->rule_dropped_packets);
+    printf("  TX Queue Dropped Packets:     %" PRIu64 "\n",
+           stats->tx_queue_dropped_packets);
+    printf("  Total Bytes:                  %" PRIu64 "\n", stats->total_bytes);
+    printf("  Traffic Protocol Counts:\n");
+    printf("    HTTP:                       %" PRIu64 "\n",
+           stats->traffic[TRAFFIC_HTTP]);
+    printf("    HTTPS:                      %" PRIu64 "\n",
+           stats->traffic[TRAFFIC_HTTPS]);
+    printf("    DNS:                        %" PRIu64 "\n",
+           stats->traffic[TRAFFIC_DNS]);
+    printf("    TCP:                        %" PRIu64 "\n",
+           stats->traffic[TRAFFIC_TCP]);
+    printf("    UDP:                        %" PRIu64 "\n",
+           stats->traffic[TRAFFIC_UDP]);
+    printf("    OTHER:                      %" PRIu64 "\n",
+           stats->traffic[TRAFFIC_OTHER]);
+    printf("--------------------------------------------------------\n");
+  }
+
+  if (telemetry.flow_table_stats_valid) {
+    printf("Flow Table Stats:\n");
+    printf("  Active Flows:                 %" PRIu64 "\n",
+           telemetry.flow_table_stats.active_flows);
+    printf("  Created Flows:                %" PRIu64 "\n",
+           telemetry.flow_table_stats.created_flows);
+    printf("  Deleted Flows:                %" PRIu64 "\n",
+           telemetry.flow_table_stats.deleted_flows);
+    printf("  Timeout Flows:                %" PRIu64 "\n",
+           telemetry.flow_table_stats.timeout_flows);
+  }
+
+  if (telemetry.rule_engine != NULL) {
+    printf("--------------------------------------------------------\n");
+    printf("SPI Rules Stats:\n");
+    spi_ruleset_t* active = atomic_load_explicit(
+        &telemetry.rule_engine->active_ruleset, memory_order_acquire);
+    if (active != NULL) {
+      for (uint32_t i = 0; i < active->num_rules; i++) {
+        spi_rule_t* r = &active->rules[i];
+        uint64_t hits =
+            atomic_load_explicit(&r->hit_count, memory_order_relaxed);
+        printf("  Rule [%s]: Hits = %" PRIu64 "\n", r->name, hits);
+      }
+    }
+  }
+
+  printf("========================================================\n");
+}
+
+void app_get_telemetry(const app_t* app, app_telemetry_t* telemetry) {
+  if (app == NULL || telemetry == NULL) {
+    return;
+  }
+  memset(telemetry, 0, sizeof(app_telemetry_t));
+
+  uint16_t num_workers = app->dispatcher ? app->dispatcher->num_workers : 0;
+  telemetry->num_workers = num_workers;
+  telemetry->rule_engine = app->rule_engine;
+
+  for (uint16_t i = 0; i < num_workers; i++) {
+    if (app->workers[i] != NULL) {
+      worker_stats_t w_stats;
+      worker_get_stats(app->workers[i], &w_stats);
+
+      telemetry->total_rx_packets += w_stats.received_packets;
+      telemetry->total_tx_packets += w_stats.forwarded_packets;
+      telemetry->total_rule_dropped += w_stats.rule_dropped_packets;
+      telemetry->total_tx_dropped += w_stats.tx_queue_dropped_packets;
+      telemetry->total_bytes += w_stats.total_bytes;
+
+      telemetry->workers[i].worker_id = app->workers[i]->worker_id;
+      telemetry->workers[i].lcore_id = app->workers[i]->lcore_id;
+      telemetry->workers[i].stats = w_stats;
+    }
+  }
+
+  if (app->dispatcher != NULL) {
+    telemetry->dispatcher_ring_dropped =
+        app->dispatcher->stats.ring_full_dropped_packets;
+    telemetry->dispatcher_routed_packets =
+        app->dispatcher->stats.routed_packets;
+  }
+
+  if (app->flow_table != NULL) {
+    flow_table_stats_t ft_stats;
+    if (flow_table_get_stats(app->flow_table, &ft_stats) == 0) {
+      telemetry->flow_table_stats = ft_stats;
+      telemetry->flow_table_stats_valid = true;
+    }
+  }
+}
+
+void app_reset_stats(app_t* app) {
+  if (app == NULL) {
+    return;
+  }
+
+  uint16_t num_workers = app->dispatcher ? app->dispatcher->num_workers : 0;
+  for (uint16_t i = 0; i < num_workers; i++) {
+    if (app->workers[i] != NULL) {
+      worker_clear_stats(app->workers[i]);
+    }
+  }
+
+  if (app->dispatcher != NULL) {
+    dispatcher_clear_stats(app->dispatcher);
+  }
+}
+
+int app_reload_rules(app_t* app, const char* filepath) {
+  if (app == NULL || app->rule_engine == NULL || filepath == NULL) {
+    return -EINVAL;
+  }
+  return spi_rule_engine_reload(app->rule_engine, filepath);
 }

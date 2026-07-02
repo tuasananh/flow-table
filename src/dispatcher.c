@@ -144,8 +144,14 @@ void dispatcher_loop(dispatcher_t* dispatcher,
     flow_table_quiescent_state(dispatcher->table, dispatcher->rcu_thread_id);
   }
 
-
   flow_table_thread_offline(dispatcher->table, dispatcher->rcu_thread_id);
   (void)flow_table_unregister_thread(dispatcher->table,
                                      dispatcher->rcu_thread_id);
+}
+
+void dispatcher_clear_stats(dispatcher_t* dispatcher) {
+  if (dispatcher != NULL) {
+    dispatcher->stats.routed_packets = 0;
+    dispatcher->stats.ring_full_dropped_packets = 0;
+  }
 }

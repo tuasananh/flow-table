@@ -7,9 +7,6 @@
 #include <stdlib.h>
 
 #include "app.h"
-#include "app_args.h"
-#include "dispatcher.h"
-#include "telemetry.h"
 
 static volatile _Atomic sig_atomic_t force_quit = 0;
 
@@ -26,44 +23,24 @@ int main(int argc, char** argv) {
     rte_exit(EXIT_FAILURE, "Invalid EAL arguments\n");
   }
 
-  // Parse Application Arguments
-  app_args_t app_args;
-  if (parse_app_args(argc - ret, argv + ret, &app_args) < 0) {
-    rte_exit(EXIT_FAILURE, "Invalid application arguments\n");
-  }
+  argc -= ret;
+  argv += ret;
+
+  app_t* app = app_create(argc, argv, &force_quit);
 
   // Register Signal Handlers
-  force_quit = 0;
   (void)signal(SIGINT, handle_signal);
   (void)signal(SIGTERM, handle_signal);
 
-  // Create Pipeline Context
-  app_t* app = app_create(&app_args, 0);
-  if (app == NULL) {
-    rte_exit(EXIT_FAILURE, "Application setup failed\n");
-  }
-
-  // Start Workers and Threads
-  if (app_start(app, app_args.num_workers) < 0) {
-    app_free(app, app_args.num_workers);
-    rte_exit(EXIT_FAILURE, "Application startup failed\n");
-  }
-
-  printf("Dispatcher running on Main Core %u. Press Ctrl+C to exit...\n",
-         rte_get_main_lcore());
-
-  // Run Core Dispatcher Loop
-  dispatcher_loop(app->dispatcher, &force_quit);
-
-  // Stop execution
-  app_stop(app, app_args.num_workers);
+  // Run — blocks for the full application lifetime, tears down all threads
+  // internally before returning.
+  app_run(app);
 
   // Print telemetry metrics
-  print_telemetry(&app->dispatcher->stats, app->workers, app_args.num_workers,
-                  app->flow_table, app->rule_engine);
+  app_print_telemetry(app);
 
   // Cleanup resources
-  app_free(app, app_args.num_workers);
+  app_free(app);
   rte_eal_cleanup();
 
   printf("Application exited gracefully.\n");

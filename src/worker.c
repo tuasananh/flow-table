@@ -215,7 +215,6 @@ int worker_group_init(worker_t** workers, struct rte_ring** worker_rings,
                       spi_rule_engine_t* rule_engine, uint16_t port_id) {
   unsigned int lcore_id;
   uint16_t worker_idx = 0;
-  const unsigned int RING_SIZE = 1024;
 
   RTE_LCORE_FOREACH_WORKER(lcore_id) {
     if (worker_idx >= *num_workers) {

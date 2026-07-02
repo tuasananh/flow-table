@@ -7,9 +7,8 @@
 #include <rte_ring.h>
 #include <rte_ring_core.h>
 #include <signal.h>
-#include <stdint.h>
-
 #include <stdatomic.h>
+#include <stdint.h>
 
 #include "flow_table.h"
 
@@ -20,6 +19,8 @@
  * with worker cores.
  */
 typedef struct dispatcher_stats {
+  /** Total packets received from the RX port */
+  uint64_t received_packets;
   /** Total packets successfully routed to workers */
   uint64_t routed_packets;
   /** Total packets dropped because target worker's ring was full */
@@ -115,4 +116,3 @@ void dispatcher_loop(dispatcher_t* dispatcher,
 void dispatcher_clear_stats(dispatcher_t* dispatcher);
 
 #endif /* DISPATCHER_H */
-

@@ -9,6 +9,7 @@
 #include <time.h>
 
 #include "app.h"
+#include "common.h"
 
 /**
  * @brief Rolling state for PPS / Mbps throughput calculation.
@@ -46,6 +47,7 @@ typedef struct tui {
 
   /* Grouped sub-states */
   tui_throughput_t throughput;
+  tui_throughput_t worker_throughput[MAX_WORKERS];
   tui_notification_t reload_notif;
 } tui_t;
 

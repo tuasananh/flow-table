@@ -31,6 +31,7 @@ typedef struct {
   uint64_t total_rule_dropped;
   uint64_t total_tx_dropped;
   uint64_t total_bytes;
+  uint64_t dispatcher_received_packets;
   uint64_t dispatcher_ring_dropped;
   uint64_t dispatcher_routed_packets;
 

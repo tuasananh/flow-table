@@ -52,6 +52,8 @@ int dispatch_packet_burst(dispatcher_t* dispatcher, struct rte_mbuf** pkts,
     return -EINVAL;
   }
 
+  dispatcher->stats.received_packets += nb_pkts;
+
   // Extract flow keys and prepare parallel lookup
   flow_key_t keys[nb_pkts];
   const flow_key_t* key_ptrs[nb_pkts];
@@ -151,6 +153,7 @@ void dispatcher_loop(dispatcher_t* dispatcher,
 
 void dispatcher_clear_stats(dispatcher_t* dispatcher) {
   if (dispatcher != NULL) {
+    dispatcher->stats.received_packets = 0;
     dispatcher->stats.routed_packets = 0;
     dispatcher->stats.ring_full_dropped_packets = 0;
   }

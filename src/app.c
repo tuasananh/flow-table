@@ -337,6 +337,8 @@ void app_print_telemetry(app_t* app) {
 
   printf("\n=================== SYSTEM TELEMETRY ===================\n");
   printf("Dispatcher Stats:\n");
+  printf("  Received Packets:             %" PRIu64 "\n",
+         telemetry.dispatcher_received_packets);
   printf("  Routed Packets:               %" PRIu64 "\n",
          telemetry.dispatcher_routed_packets);
   printf("  Ring Full Dropped Packets:    %" PRIu64 "\n",
@@ -416,7 +418,6 @@ void app_get_telemetry(const app_t* app, app_telemetry_t* telemetry) {
       worker_stats_t w_stats;
       worker_get_stats(app->workers[i], &w_stats);
 
-      telemetry->total_rx_packets += w_stats.received_packets;
       telemetry->total_tx_packets += w_stats.forwarded_packets;
       telemetry->total_rule_dropped += w_stats.rule_dropped_packets;
       telemetry->total_tx_dropped += w_stats.tx_queue_dropped_packets;
@@ -429,10 +430,15 @@ void app_get_telemetry(const app_t* app, app_telemetry_t* telemetry) {
   }
 
   if (app->dispatcher != NULL) {
+    telemetry->dispatcher_received_packets =
+        app->dispatcher->stats.received_packets;
     telemetry->dispatcher_ring_dropped =
         app->dispatcher->stats.ring_full_dropped_packets;
     telemetry->dispatcher_routed_packets =
         app->dispatcher->stats.routed_packets;
+    // Set total_rx_packets to dispatcher received_packets so the global RX
+    // count represents absolute link ingress packets.
+    telemetry->total_rx_packets = telemetry->dispatcher_received_packets;
   }
 
   if (app->flow_table != NULL) {

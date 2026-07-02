@@ -39,11 +39,11 @@ enum {
 };
 
 // ---------------------------------------------------------------------------
-// update_throughput
+// update_single_throughput
 //   Pure function: reads RX/byte counters, updates tui_throughput_t fields.
 // ---------------------------------------------------------------------------
-static void update_throughput(tui_throughput_t* tp, uint64_t curr_rx,
-                              uint64_t curr_bytes) {
+static void update_single_throughput(tui_throughput_t* tp, uint64_t curr_rx,
+                                     uint64_t curr_bytes) {
   uint64_t curr_tsc = rte_get_tsc_cycles();
 
   if (tp->last_tsc == 0) {
@@ -67,6 +67,23 @@ static void update_throughput(tui_throughput_t* tp, uint64_t curr_rx,
     tp->last_rx = curr_rx;
     tp->last_bytes = curr_bytes;
     tp->last_tsc = curr_tsc;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// update_throughput
+//   Aggregates and updates all system and worker throughput rolling statistics.
+// ---------------------------------------------------------------------------
+static void update_throughput(tui_t* tui, const app_telemetry_t* telemetry) {
+  // Update global throughput
+  update_single_throughput(&tui->throughput, telemetry->total_rx_packets,
+                           telemetry->total_bytes);
+
+  // Update throughput for all active workers
+  for (uint16_t i = 0; i < telemetry->num_workers; i++) {
+    update_single_throughput(&tui->worker_throughput[i],
+                             telemetry->workers[i].stats.received_packets,
+                             telemetry->workers[i].stats.total_bytes);
   }
 }
 
@@ -101,17 +118,10 @@ static void draw_dashboard(tui_t* tui) {
   app_telemetry_t telemetry;
   app_get_telemetry(tui->app, &telemetry);
 
-  uint64_t total_rx = telemetry.total_rx_packets;
-  uint64_t total_tx = telemetry.total_tx_packets;
-  uint64_t total_rule_dropped = telemetry.total_rule_dropped;
-  uint64_t total_txq_dropped = telemetry.total_tx_dropped;
   uint64_t total_bytes = telemetry.total_bytes;
-  uint64_t disp_ring_dropped = telemetry.dispatcher_ring_dropped;
-  uint64_t total_drops =
-      total_rule_dropped + total_txq_dropped + disp_ring_dropped;
   uint16_t num_workers = telemetry.num_workers;
 
-  update_throughput(&tui->throughput, total_rx, total_bytes);
+  update_throughput(tui, &telemetry);
 
   // 1. Header (Blue Bar)
   attron(COLOR_PAIR(TUI_COLOR_TITLE) | A_BOLD);
@@ -125,35 +135,51 @@ static void draw_dashboard(tui_t* tui) {
   box(stdscr, 0, 0);
   attroff(COLOR_PAIR(TUI_COLOR_BORDERS));
 
-  mvprintw(2, 4, "=== SYSTEM SUMMARY ===");
-  mvprintw(3, 4, "Throughput:  ");
+  // Column 1: System Stats (Starts at col 4)
+  mvprintw(2, 4, "=== SYSTEM ===");
+  mvprintw(3, 4, "Rate: ");
   attron(COLOR_PAIR(TUI_COLOR_ACTIVE) | A_BOLD);
-  printw("%.2f PPS", tui->throughput.current_pps);
-  attroff(COLOR_PAIR(TUI_COLOR_ACTIVE) | A_BOLD);
-  printw(" | ");
-  attron(COLOR_PAIR(TUI_COLOR_ACTIVE) | A_BOLD);
-  printw("%.3f Mbps", tui->throughput.current_mbps);
+  double pps = tui->throughput.current_pps;
+  if (pps >= 1000000.0) {
+    printw("%.2f Mpps", pps / 1000000.0);
+  } else if (pps >= 1000.0) {
+    printw("%.2f Kpps", pps / 1000.0);
+  } else {
+    printw("%.2f pps", pps);
+  }
   attroff(COLOR_PAIR(TUI_COLOR_ACTIVE) | A_BOLD);
 
-  mvprintw(4, 4, "Packets:     RX: %-12lu TX: %-12lu Drops: ", total_rx,
-           total_tx);
-  if (total_drops > 0) {
+  mvprintw(4, 4, "Band: ");
+  attron(COLOR_PAIR(TUI_COLOR_ACTIVE) | A_BOLD);
+  double mbps = tui->throughput.current_mbps;
+  if (mbps >= 1000.0) {
+    printw("%.2f Gbps", mbps / 1000.0);
+  } else {
+    printw("%.2f Mbps", mbps);
+  }
+  attroff(COLOR_PAIR(TUI_COLOR_ACTIVE) | A_BOLD);
+
+  mvprintw(5, 4, "Byte: %-12lu", total_bytes);
+
+  // Column 2: Dispatcher Stats (Starts at col 29)
+  mvprintw(2, 29, "=== DISPATCHER ===");
+  mvprintw(3, 29, "RX:   %-10lu", telemetry.dispatcher_received_packets);
+  mvprintw(4, 29, "TX:   %-10lu", telemetry.dispatcher_routed_packets);
+  mvprintw(5, 29, "Drop: ");
+  if (telemetry.dispatcher_ring_dropped > 0) {
     attron(COLOR_PAIR(TUI_COLOR_DROPS) | A_BOLD);
-    printw("%lu", total_drops);
+    printw("%-10lu", telemetry.dispatcher_ring_dropped);
     attroff(COLOR_PAIR(TUI_COLOR_DROPS) | A_BOLD);
   } else {
-    printw("0");
+    printw("0         ");
   }
-  mvprintw(5, 4, "Bytes Total: %-20lu", total_bytes);
 
-  // 3. Flow Table Stats Box (Columns 45+)
+  // Column 3: Flow Table Stats (Starts at col 54)
   if (telemetry.flow_table_stats_valid) {
-    mvprintw(2, 45, "=== FLOW TABLE STATS ===");
-    mvprintw(3, 45, "Active Flows:  %-10lu",
-             telemetry.flow_table_stats.active_flows);
-    mvprintw(4, 45, "Created Flows: %-10lu",
-             telemetry.flow_table_stats.created_flows);
-    mvprintw(5, 45, "Deleted Flows: %-10lu (Timeout: %-10lu)",
+    mvprintw(2, 54, "=== FLOW TABLE ===");
+    mvprintw(3, 54, "Active:  %-9lu", telemetry.flow_table_stats.active_flows);
+    mvprintw(4, 54, "Created: %-9lu", telemetry.flow_table_stats.created_flows);
+    mvprintw(5, 54, "Del/TO:  %lu/%lu",
              telemetry.flow_table_stats.deleted_flows,
              telemetry.flow_table_stats.timeout_flows);
   }
@@ -164,16 +190,27 @@ static void draw_dashboard(tui_t* tui) {
   mvprintw(7, 4, "=== WORKER CORES METRICS ===");
   attron(A_UNDERLINE | A_BOLD);
   mvprintw(8, 2,
-           "ID  lcore  Rx Pkts    Tx Pkts    RuleDrop   TxqDrop    HTTP       "
+           "ID  lcore  PPS        Rx Pkts    Tx Pkts    RuleDrop   TxqDrop    "
+           "HTTP       "
            "HTTPS      DNS        TCP        UDP        OTHER");
   attroff(A_UNDERLINE | A_BOLD);
 
   for (uint16_t i = 0; i < num_workers && i < (uint16_t)(max_y - 18); i++) {
     const worker_stats_t* w_stats = &telemetry.workers[i].stats;
 
-    mvprintw(9 + i, 2, "%-3d %-6u %-10lu %-10lu ",
+    double w_pps = tui->worker_throughput[i].current_pps;
+    char pps_str[16];
+    if (w_pps >= 1000000.0) {
+      snprintf(pps_str, sizeof(pps_str), "%.2fM", w_pps / 1000000.0);
+    } else if (w_pps >= 1000.0) {
+      snprintf(pps_str, sizeof(pps_str), "%.2fK", w_pps / 1000.0);
+    } else {
+      snprintf(pps_str, sizeof(pps_str), "%.1f", w_pps);
+    }
+
+    mvprintw(9 + i, 2, "%-3d %-6u %-10s %-10lu %-10lu ",
              telemetry.workers[i].worker_id, telemetry.workers[i].lcore_id,
-             w_stats->received_packets, w_stats->forwarded_packets);
+             pps_str, w_stats->received_packets, w_stats->forwarded_packets);
 
     if (w_stats->rule_dropped_packets > 0) {
       attron(COLOR_PAIR(TUI_COLOR_DROPS));
@@ -271,6 +308,8 @@ static void handle_key(tui_t* tui, int ch) {
     case 'c':
     case 'C':
       app_reset_stats(tui->app);
+      memset(&tui->throughput, 0, sizeof(tui->throughput));
+      memset(tui->worker_throughput, 0, sizeof(tui->worker_throughput));
       break;
 
     case 'r':

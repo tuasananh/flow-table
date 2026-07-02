@@ -26,11 +26,10 @@ SRCS = src/main.c \
        src/flow_table.c \
        src/dispatcher.c \
        src/worker.c \
-       src/app_args.c \
        src/aging.c \
        src/spi_rules.c \
        src/app.c \
-       src/telemetry.c
+       src/tui.c
 
 
 OBJS = $(patsubst src/%.c, build/%.o, $(SRCS))

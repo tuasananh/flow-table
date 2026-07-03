@@ -24,8 +24,12 @@ enum {
   MEMPOOL_CACHE_SIZE = 64,
   /** Number of packets processed in a single RX/TX burst */
   BURST_SIZE = 32,
-  /** Size of worker ring buffer */
-  RING_SIZE = 4096,
+  /** Default size of worker ring buffer */
+  DEFAULT_RING_SIZE = 4096,
+  /** Minimum size of worker ring buffer */
+  MIN_RING_SIZE = 1024,
+  /** Minimum size of worker ring buffer */
+  MAX_RING_SIZE = 1048576,
   /** Max SPI Rule name length */
   MAX_RULE_NAME_LENGTH = 64,
   /** Max rule file name length */

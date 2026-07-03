@@ -9,7 +9,6 @@
 #include <stdint.h>
 
 #include "common.h"
-#include "app_args.h"
 #include "flow_table.h"
 #include "spi_rules.h"
 #include "worker.h"
@@ -118,7 +117,8 @@ int app_reload_rules(app_t* app, const char* filepath);
  * @brief Get the configured rules filepath.
  *
  * @param app Pointer to the application context.
- * @return Const pointer to the rules filepath string, or NULL if app is invalid.
+ * @return Const pointer to the rules filepath string, or NULL if app is
+ * invalid.
  */
 const char* app_get_rules_filepath(const app_t* app);
 
@@ -153,5 +153,13 @@ bool app_is_headless(const app_t* app);
  * @return The port ID.
  */
 uint16_t app_get_port_id(const app_t* app);
+
+/**
+ * @brief Get the configured worker SPSC ring buffer size.
+ *
+ * @param app Pointer to the application context.
+ * @return The ring size.
+ */
+uint32_t app_get_ring_size(const app_t* app);
 
 #endif /* APP_H */

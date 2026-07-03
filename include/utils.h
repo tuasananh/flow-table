@@ -1,8 +1,8 @@
 #ifndef UTILS_H
 #define UTILS_H
 
-#include <stdint.h>
 #include <rte_mempool.h>
+#include <stdint.h>
 
 /**
  * @brief Initialize a DPDK Ethernet port.

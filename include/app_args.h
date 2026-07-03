@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+
 #include "common.h"
 
 /**
@@ -17,13 +18,15 @@ typedef struct {
   /** Filepath to Shallow Packet Inspection rules configuration */
   char rules_filepath[MAX_FILE_NAME_LENGTH + 1];
   /** Filepath for DPDK log output redirection */
-  char log_filepath[256];
+  char log_filepath[MAX_FILE_NAME_LENGTH + 1];
   /** Flag indicating whether log path was explicitly specified */
   bool log_to_file;
   /** Flag indicating whether ncurses TUI should be bypassed */
   bool headless;
   /** DPDK Ethernet port identifier */
   uint16_t port_id;
+  /** Worker SPSC ring buffer size */
+  uint32_t ring_size;
 } app_args_t;
 
 /**

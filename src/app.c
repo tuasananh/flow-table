@@ -140,7 +140,7 @@ app_t* app_create(int argc, char** argv,
 
       app->workers[worker_idx] =
           worker_new(worker_idx, lcore_id, app->flow_table, rule_engine,
-                     RING_SIZE, port_id);
+                     app->args.ring_size, port_id);
       if (app->workers[worker_idx] == NULL) {
         (void)fprintf(stderr,
                       "Error: Cannot create worker context for index %u\n",
@@ -473,4 +473,11 @@ uint16_t app_get_port_id(const app_t* app) {
     return 0;
   }
   return app->args.port_id;
+}
+
+uint32_t app_get_ring_size(const app_t* app) {
+  if (app == NULL) {
+    return 0;
+  }
+  return app->args.ring_size;
 }

@@ -18,6 +18,7 @@ static void test_parse_defaults(void) {
   assert(args.log_to_file == false);
   assert(args.headless == false);
   assert(args.port_id == 0);
+  assert(args.ring_size == DEFAULT_RING_SIZE);
   PASS();
 }
 
@@ -35,9 +36,11 @@ static void test_parse_valid(void) {
                   "--headless",
                   "-p",
                   "2",
+                  "--ring-size",
+                  "8192",
                   NULL};
   // NOLINTNEXTLINE(readability-magic-numbers)
-  int ret = app_parse_args(12, argv, &args);
+  int ret = app_parse_args(14, argv, &args);
   assert(ret == 0);
   assert(args.num_workers == 8);
   assert(args.flow_timeout_seconds == 10);
@@ -46,6 +49,7 @@ static void test_parse_valid(void) {
   assert(args.log_to_file == true);
   assert(args.headless == true);
   assert(args.port_id == 2);
+  assert(args.ring_size == 8192);
   PASS();
 }
 
@@ -87,6 +91,25 @@ static void test_parse_invalid_port(void) {
   PASS();
 }
 
+static void test_parse_invalid_ring_size(void) {
+  app_args_t args;
+  // Not a power of 2
+  char* argv1[] = {"flowtable", "--ring-size", "5000", NULL};
+  int ret = app_parse_args(3, argv1, &args);
+  assert(ret < 0);
+
+  // Too small
+  char* argv2[] = {"flowtable", "--ring-size", "512", NULL};
+  ret = app_parse_args(3, argv2, &args);
+  assert(ret < 0);
+
+  // Too large
+  char* argv3[] = {"flowtable", "--ring-size", "2000000", NULL};
+  ret = app_parse_args(3, argv3, &args);
+  assert(ret < 0);
+  PASS();
+}
+
 int main(void) {
   printf("Running app_args tests...\n\n");
   test_parse_defaults();
@@ -95,6 +118,7 @@ int main(void) {
   test_parse_unexpected_positional();
   test_parse_filename_too_long();
   test_parse_invalid_port();
+  test_parse_invalid_ring_size();
   printf("\nAll app_args tests PASSED!\n");
   return 0;
 }

@@ -149,7 +149,6 @@ static int parse_rule_line(char* line, spi_rule_t* r) {
   }
 
   atomic_init(&r->hit_count, 0);
-  r->enabled = true;
   return 0;
 }
 
@@ -263,9 +262,6 @@ spi_action_t spi_rule_engine_match(spi_rule_engine_t* engine,
 
   for (uint32_t i = 0; i < active->num_rules; i++) {
     spi_rule_t* r = &active->rules[i];
-    if (!r->enabled) {
-      continue;
-    }
 
     // Match Protocol
     if (r->protocol != SPI_PROTO_ANY && r->protocol != key->protocol) {

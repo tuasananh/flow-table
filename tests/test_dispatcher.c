@@ -37,7 +37,8 @@ static void test_dispatcher_flow_affinity(struct rte_mempool* pool) {
     assert(rings[i] != NULL);
   }
 
-  dispatcher_t* dispatcher = dispatcher_new(table, rings, 4, 0, SOCKET_ID_ANY, 4);
+  dispatcher_t* dispatcher =
+      dispatcher_new(table, rings, 4, 0, SOCKET_ID_ANY, 4);
   assert(dispatcher != NULL);
 
   struct rte_mbuf* pkts[4];
@@ -114,7 +115,8 @@ static void test_dispatcher_ring_full(struct rte_mempool* pool) {
                              RING_F_SP_ENQ | RING_F_SC_DEQ);
   assert(rings[0] != NULL);
 
-  dispatcher_t* dispatcher = dispatcher_new(table, rings, 1, 0, SOCKET_ID_ANY, 1);
+  dispatcher_t* dispatcher =
+      dispatcher_new(table, rings, 1, 0, SOCKET_ID_ANY, 1);
   assert(dispatcher != NULL);
 
   unsigned int init_avail = rte_mempool_avail_count(pool);

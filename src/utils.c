@@ -1,9 +1,9 @@
 #include "utils.h"
 
-#include <stdint.h>
 #include <rte_ethdev.h>
 #include <rte_ether.h>
 #include <rte_mempool.h>
+#include <stdint.h>
 
 int init_port(uint16_t port_id, struct rte_mempool* mbuf_pool) {
   struct rte_eth_conf port_conf = {

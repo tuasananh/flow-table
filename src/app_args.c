@@ -14,16 +14,18 @@ static void print_usage(const char* prgname) {
   printf(
       "%s [EAL options] -- [-w <num>] [-t <sec>] [-r <path>] [-g "
       "<path>|--log-file <path>] [--headless|--no-tui] [-p <port_id>|--port "
-      "<port_id>]\n"
+      "<port_id>] [--ring-size <size>]\n"
       "  -w <num>: Number of worker threads to spawn (default %d)\n"
       "  -t <sec>: Flow inactivity timeout in seconds (default %d)\n"
       "  -r <path>: Path to SPI rules configuration file (default %s)\n"
       "  -g <path>|--log-file <path>: Redirect DPDK logs to this file (default "
       "%s in TUI, stderr in headless)\n"
       "  --headless|--no-tui: Run in headless mode without Terminal UI\n"
-      "  -p <port_id>|--port <port_id>: DPDK Ethernet port ID (default 0)\n",
+      "  -p <port_id>|--port <port_id>: DPDK Ethernet port ID (default 0)\n"
+      "  --ring-size <size>: Worker SPSC ring buffer size (power of 2, default "
+      "%d)\n",
       prgname, DEFAULT_WORKERS, DEFAULT_TIMEOUT_SEC, DEFAULT_RULES_FILE,
-      DEFAULT_LOG_FILE);
+      DEFAULT_LOG_FILE, DEFAULT_RING_SIZE);
 }
 
 int app_parse_args(int argc, char** argv, app_args_t* out_args) {
@@ -37,7 +39,9 @@ int app_parse_args(int argc, char** argv, app_args_t* out_args) {
   out_args->log_to_file = false;
   out_args->headless = false;
   out_args->port_id = 0;
+  out_args->ring_size = DEFAULT_RING_SIZE;
 
+  enum { RING_SIZE_VAL = 1000 };
   static const struct option long_options[] = {
       {"workers", required_argument, 0, 'w'},
       {"timeout", required_argument, 0, 't'},
@@ -46,6 +50,7 @@ int app_parse_args(int argc, char** argv, app_args_t* out_args) {
       {"headless", no_argument, 0, 'h'},
       {"no-tui", no_argument, 0, 'n'},
       {"port", required_argument, 0, 'p'},
+      {"ring-size", required_argument, 0, RING_SIZE_VAL},
       {0, 0, 0, 0}};
 
   int opt;
@@ -120,6 +125,20 @@ int app_parse_args(int argc, char** argv, app_args_t* out_args) {
           return -1;
         }
         out_args->port_id = (uint16_t)val;
+        break;
+      }
+      case RING_SIZE_VAL: {
+        char* endptr;
+        long val = strtol(optarg, &endptr, decimal_base);
+        if (*endptr != '\0' || val < MIN_RING_SIZE || val > MAX_RING_SIZE ||
+            // Not a power of 2
+            (val & (val - 1)) != 0) {
+          (void)fprintf(stderr,
+                        "Error: ring-size must be a power of 2 between 1024 "
+                        "and 1048576\n");
+          return -1;
+        }
+        out_args->ring_size = (uint32_t)val;
         break;
       }
       default:

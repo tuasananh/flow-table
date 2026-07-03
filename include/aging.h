@@ -6,7 +6,8 @@
 /**
  * @brief Spawn and start the background flow aging thread.
  *
- * Allocates and launches the POSIX thread executing the periodic flow aging routine.
+ * Allocates and launches the POSIX thread executing the periodic flow aging
+ * routine.
  *
  * @param table Reference to the shared flow table.
  * @return 0 on success, negative error code on failure.

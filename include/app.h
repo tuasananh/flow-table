@@ -113,4 +113,12 @@ void app_reset_stats(app_t* app);
  */
 int app_reload_rules(app_t* app, const char* filepath);
 
+/**
+ * @brief Get the configured rules filepath.
+ *
+ * @param app Pointer to the application context.
+ * @return Const pointer to the rules filepath string, or NULL if app is invalid.
+ */
+const char* app_get_rules_filepath(const app_t* app);
+
 #endif /* APP_H */

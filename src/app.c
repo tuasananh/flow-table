@@ -27,20 +27,19 @@
 #include "tui.h"
 #include "worker.h"
 
-// ---------------------------------------------------------------------------
-// app_args — private to this translation unit
-// ---------------------------------------------------------------------------
-
 typedef struct {
   uint16_t num_workers;
   uint64_t flow_timeout_seconds;
+  char rules_filepath[MAX_RULE_FILE_NAME_LENGTH + 1];
 } app_args_t;
 
 static void print_usage(const char* prgname) {
   printf(
-      "%s [EAL options] -- [-w <num>] [-t <sec>]\n"
+      "%s [EAL options] -- [-w <num>] [-t <sec>] [-r <path>]\n"
       "  -w <num>: Number of worker threads to spawn (default 4)\n"
-      "  -t <sec>: Flow inactivity timeout in seconds (default 5)\n",
+      "  -t <sec>: Flow inactivity timeout in seconds (default 5)\n"
+      "  -r <path>: Path to SPI rules configuration file "
+      "(default " DEFAULT_RULES_FILE ")\n",
       prgname);
 }
 
@@ -48,6 +47,8 @@ static int app_parse_args(int argc, char** argv, app_args_t* out_args) {
   const int decimal_base = 10;
   out_args->num_workers = DEFAULT_WORKERS;
   out_args->flow_timeout_seconds = DEFAULT_TIMEOUT_SEC;
+  (void)snprintf(out_args->rules_filepath, sizeof(out_args->rules_filepath),
+                 "%s", DEFAULT_RULES_FILE);
 
   for (int i = 1; i < argc; i++) {
     if (strcmp(argv[i], "-w") == 0) {
@@ -77,6 +78,14 @@ static int app_parse_args(int argc, char** argv, app_args_t* out_args) {
         return -1;
       }
       out_args->flow_timeout_seconds = (uint64_t)val;
+    } else if (strcmp(argv[i], "-r") == 0 || strcmp(argv[i], "--rules") == 0) {
+      if (i + 1 >= argc) {
+        (void)fprintf(stderr,
+                      "Error: -r/--rules option requires an argument\n");
+        return -1;
+      }
+      (void)snprintf(out_args->rules_filepath, sizeof(out_args->rules_filepath),
+                     "%s", argv[++i]);
     } else {
       print_usage(argv[0]);
       return -1;
@@ -107,10 +116,6 @@ struct app {
   /** Pointer to the global atomic shutdown flag owned by main */
   volatile _Atomic sig_atomic_t* force_quit;
 };
-
-// ---------------------------------------------------------------------------
-// Port initialisation
-// ---------------------------------------------------------------------------
 
 static int local_init_port(uint16_t port_id, struct rte_mempool* mbuf_pool) {
   struct rte_eth_conf port_conf = {
@@ -156,10 +161,6 @@ static int local_init_port(uint16_t port_id, struct rte_mempool* mbuf_pool) {
 
   return 0;
 }
-
-// ---------------------------------------------------------------------------
-// app_create
-// ---------------------------------------------------------------------------
 
 app_t* app_create(int argc, char** argv,
                   volatile _Atomic sig_atomic_t* force_quit) {
@@ -223,11 +224,13 @@ app_t* app_create(int argc, char** argv,
   app->flow_table = flow_table;
   app->rule_engine = rule_engine;
 
-  if (spi_rule_engine_load_rules(app->rule_engine, "rules.cfg") < 0) {
-    printf(
-        "Warning: Cannot load rules.cfg. SPI filtering will be bypass-only.\n");
+  if (spi_rule_engine_load_rules(app->rule_engine, app->args.rules_filepath) <
+      0) {
+    printf("Warning: Cannot load %s. SPI filtering will be bypass-only.\n",
+           app->args.rules_filepath);
   } else {
-    printf("Loaded SPI rules from rules.cfg successfully.\n");
+    printf("Loaded SPI rules from %s successfully.\n",
+           app->args.rules_filepath);
   }
 
   {
@@ -528,4 +531,11 @@ int app_reload_rules(app_t* app, const char* filepath) {
     return -EINVAL;
   }
   return spi_rule_engine_reload(app->rule_engine, filepath);
+}
+
+const char* app_get_rules_filepath(const app_t* app) {
+  if (app == NULL) {
+    return NULL;
+  }
+  return app->args.rules_filepath;
 }

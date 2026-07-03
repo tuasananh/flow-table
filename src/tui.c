@@ -13,6 +13,7 @@
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <time.h>
@@ -202,11 +203,11 @@ static void draw_dashboard(tui_t* tui) {
     double w_pps = tui->worker_throughput[i].current_pps;
     char pps_str[16];
     if (w_pps >= 1000000.0) {
-      snprintf(pps_str, sizeof(pps_str), "%.2fM", w_pps / 1000000.0);
+      (void)snprintf(pps_str, sizeof(pps_str), "%.2fM", w_pps / 1000000.0);
     } else if (w_pps >= 1000.0) {
-      snprintf(pps_str, sizeof(pps_str), "%.2fK", w_pps / 1000.0);
+      (void)snprintf(pps_str, sizeof(pps_str), "%.2fK", w_pps / 1000.0);
     } else {
-      snprintf(pps_str, sizeof(pps_str), "%.1f", w_pps);
+      (void)snprintf(pps_str, sizeof(pps_str), "%.1f", w_pps);
     }
 
     mvprintw(9 + i, 2, "%-3d %-6u %-10s %-10lu %-10lu ",
@@ -285,8 +286,13 @@ static void draw_dashboard(tui_t* tui) {
       int msg_y = max_y - 3;
       mvhline(msg_y, 1, ' ', max_x - 2);
       attron(COLOR_PAIR(TUI_COLOR_ACTIVE) | A_BOLD);
-      mvprintw(msg_y, (max_x - 45) / 2,
-               ">>> SPI Rules Reloaded Successfully from rules.cfg <<<");
+      char msg_buf[512];
+      const char* rules_path = app_get_rules_filepath(tui->app);
+      (void)snprintf(msg_buf, sizeof(msg_buf),
+                     ">>> SPI Rules Reloaded Successfully from %s <<<",
+                     rules_path ? rules_path : "unknown");
+      int msg_len = (int)strlen(msg_buf);
+      mvprintw(msg_y, (max_x - msg_len) / 2, "%s", msg_buf);
       attroff(COLOR_PAIR(TUI_COLOR_ACTIVE) | A_BOLD);
     }
   }
@@ -322,12 +328,14 @@ static void handle_key(tui_t* tui, int ch) {
       break;
 
     case 'r':
-    case 'R':
-      if (app_reload_rules(tui->app, "rules.cfg") == 0) {
+    case 'R': {
+      const char* rules_path = app_get_rules_filepath(tui->app);
+      if (rules_path != NULL && app_reload_rules(tui->app, rules_path) == 0) {
         tui->reload_notif.shown_at_tsc = rte_get_tsc_cycles();
         tui->reload_notif.visible = true;
       }
       break;
+    }
 
     default:
       break;

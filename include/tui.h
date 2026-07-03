@@ -39,6 +39,7 @@ typedef struct tui {
   /* Thread lifecycle */
   pthread_t thread_id;
   atomic_bool stop_flag;
+  bool thread_running;
 
   /* External references (not owned by this struct) */
   app_t* app;
@@ -52,10 +53,7 @@ typedef struct tui {
 } tui_t;
 
 /**
- * @brief Allocate, initialize, and start the ncurses TUI dashboard thread.
- *
- * Spawns a background thread that periodically refreshes the terminal screen
- * with system statistics and handles interactive keyboard inputs.
+ * @brief Allocate and initialize the ncurses TUI dashboard context.
  *
  * @param app        Pointer to the application context.
  * @param force_quit Pointer to the volatile atomic shutdown flag.
@@ -64,11 +62,31 @@ typedef struct tui {
 tui_t* tui_new(app_t* app, volatile _Atomic sig_atomic_t* force_quit);
 
 /**
- * @brief Stop the TUI thread, restore terminal settings, and free the context.
+ * @brief Start the TUI dashboard thread.
  *
- * Signals the thread to stop, joins it, then frees the tui_t allocation.
+ * Spawns a background thread that periodically refreshes the terminal screen
+ * with system statistics and handles interactive keyboard inputs.
  *
  * @param tui Pointer to the tui context returned by tui_new().
+ * @return 0 on success, or a negative error code on failure.
+ */
+int tui_run(tui_t* tui);
+
+/**
+ * @brief Stop the TUI thread and restore terminal settings.
+ *
+ * Signals the thread to stop and joins it.
+ *
+ * @param tui Pointer to the tui context.
+ */
+void tui_stop(tui_t* tui);
+
+/**
+ * @brief Free the TUI context.
+ *
+ * Ensures the TUI thread is stopped, then frees the tui_t allocation.
+ *
+ * @param tui Pointer to the tui context.
  */
 void tui_free(tui_t* tui);
 

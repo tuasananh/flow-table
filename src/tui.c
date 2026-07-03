@@ -13,6 +13,7 @@
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
@@ -391,21 +392,51 @@ tui_t* tui_new(app_t* app, volatile _Atomic sig_atomic_t* force_quit) {
 
   tui->app = app;
   tui->force_quit = force_quit;
+  tui->thread_running = false;
   atomic_store_explicit(&tui->stop_flag, false, memory_order_relaxed);
 
-  if (pthread_create(&tui->thread_id, NULL, tui_thread_func, tui) != 0) {
-    rte_free(tui);
-    return NULL;
+  return tui;
+}
+
+int tui_run(tui_t* tui) {
+  if (tui == NULL) {
+    return -EINVAL;
   }
 
-  return tui;
+  if (tui->thread_running) {
+    return -EALREADY;
+  }
+
+  atomic_store_explicit(&tui->stop_flag, false, memory_order_relaxed);
+
+  int ret = pthread_create(&tui->thread_id, NULL, tui_thread_func, tui);
+  if (ret != 0) {
+    return -ret;
+  }
+
+  tui->thread_running = true;
+  return 0;
+}
+
+void tui_stop(tui_t* tui) {
+  if (tui == NULL) {
+    return;
+  }
+
+  if (!tui->thread_running) {
+    return;
+  }
+
+  atomic_store_explicit(&tui->stop_flag, true, memory_order_relaxed);
+  (void)pthread_join(tui->thread_id, NULL);
+  tui->thread_running = false;
 }
 
 void tui_free(tui_t* tui) {
   if (tui == NULL) {
     return;
   }
-  atomic_store_explicit(&tui->stop_flag, true, memory_order_relaxed);
-  (void)pthread_join(tui->thread_id, NULL);
+
+  tui_stop(tui);
   rte_free(tui);
 }

@@ -296,6 +296,11 @@ app_t* app_create(int argc, char** argv,
     rte_exit(EXIT_FAILURE, "Failed to init dispatcher\n");
   }
 
+  app->tui = tui_new(app, app->force_quit);
+  if (app->tui == NULL) {
+    printf("Warning: TUI initialization failed. Running in headless mode.\n");
+  }
+
   return app;
 }
 
@@ -317,17 +322,19 @@ int app_run(app_t* app) {
     return -EFAULT;
   }
 
-  app->tui = tui_new(app, app->force_quit);
-  if (app->tui == NULL) {
-    printf("Warning: TUI initialization failed. Running in headless mode.\n");
+  if (app->tui != NULL) {
+    if (tui_run(app->tui) != 0) {
+      printf("Warning: TUI start failed. Running in headless mode.\n");
+    }
   }
 
   // Block until force_quit is set
   dispatcher_loop(app->dispatcher, app->force_quit);
 
   // Shutdown sequence
-  tui_free(app->tui);
-  app->tui = NULL;
+  if (app->tui != NULL) {
+    tui_stop(app->tui);
+  }
 
   aging_thread_stop();
 
@@ -356,6 +363,7 @@ void app_free(app_t* app) {
   }
   flow_table_free(app->flow_table);
   spi_rule_engine_free(app->rule_engine);
+  tui_free(app->tui);
 
   unsigned int avail = rte_mempool_avail_count(app->mbuf_pool);
   printf("Mempool availability on exit: %u / %u (in-use: %u)\n", avail,

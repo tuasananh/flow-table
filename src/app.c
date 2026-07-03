@@ -36,11 +36,11 @@ typedef struct {
 static void print_usage(const char* prgname) {
   printf(
       "%s [EAL options] -- [-w <num>] [-t <sec>] [-r <path>]\n"
-      "  -w <num>: Number of worker threads to spawn (default 4)\n"
-      "  -t <sec>: Flow inactivity timeout in seconds (default 5)\n"
+      "  -w <num>: Number of worker threads to spawn (default %d)\n"
+      "  -t <sec>: Flow inactivity timeout in seconds (default %d)\n"
       "  -r <path>: Path to SPI rules configuration file "
-      "(default " DEFAULT_RULES_FILE ")\n",
-      prgname);
+      "(default %s)\n",
+      prgname, DEFAULT_WORKERS, DEFAULT_TIMEOUT_SEC, DEFAULT_RULES_FILE);
 }
 
 static int app_parse_args(int argc, char** argv, app_args_t* out_args) {

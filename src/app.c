@@ -78,7 +78,14 @@ app_t* app_create(int argc, char** argv,
     rte_exit(EXIT_FAILURE, "Failed to allocate mbuf pool\n");
   }
 
-  uint16_t port_id = 0;
+  uint16_t port_id = args.port_id;
+  if (!rte_eth_dev_is_valid_port(port_id)) {
+    (void)fprintf(stderr,
+                  "Error: Ethernet port %u is invalid or not available\n",
+                  port_id);
+    goto err_pool;
+  }
+
   if (init_port(port_id, mbuf_pool) < 0) {
     (void)fprintf(stderr, "Error: Failed to init port %u\n", port_id);
     goto err_pool;
@@ -459,4 +466,11 @@ bool app_is_headless(const app_t* app) {
     return false;
   }
   return app->args.headless;
+}
+
+uint16_t app_get_port_id(const app_t* app) {
+  if (app == NULL) {
+    return 0;
+  }
+  return app->args.port_id;
 }

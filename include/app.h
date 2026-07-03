@@ -146,4 +146,12 @@ bool app_is_log_to_file(const app_t* app);
  */
 bool app_is_headless(const app_t* app);
 
+/**
+ * @brief Get the configured DPDK Ethernet port ID.
+ *
+ * @param app Pointer to the application context.
+ * @return The port ID.
+ */
+uint16_t app_get_port_id(const app_t* app);
+
 #endif /* APP_H */

@@ -22,6 +22,8 @@ typedef struct {
   bool log_to_file;
   /** Flag indicating whether ncurses TUI should be bypassed */
   bool headless;
+  /** DPDK Ethernet port identifier */
+  uint16_t port_id;
 } app_args_t;
 
 /**

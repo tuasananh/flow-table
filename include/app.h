@@ -9,6 +9,7 @@
 #include <stdint.h>
 
 #include "common.h"
+#include "app_args.h"
 #include "flow_table.h"
 #include "spi_rules.h"
 #include "worker.h"

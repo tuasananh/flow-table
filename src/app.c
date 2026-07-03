@@ -1,6 +1,5 @@
 #include "app.h"
 
-#include <getopt.h>
 #include <inttypes.h>
 #include <rte_build_config.h>
 #include <rte_common.h>
@@ -22,135 +21,13 @@
 #include <string.h>
 
 #include "aging.h"
+#include "app_args.h"
 #include "common.h"
 #include "dispatcher.h"
 #include "flow_table.h"
 #include "spi_rules.h"
 #include "tui.h"
 #include "worker.h"
-
-typedef struct {
-  uint16_t num_workers;
-  uint64_t flow_timeout_seconds;
-  char rules_filepath[MAX_FILE_NAME_LENGTH + 1];
-  char log_filepath[MAX_FILE_NAME_LENGTH + 1];
-  bool log_to_file;
-  bool headless;
-} app_args_t;
-
-static void print_usage(const char* prgname) {
-  printf(
-      "%s [EAL options] -- [-w <num>] [-t <sec>] [-r <path>] [-g "
-      "<path>|--log-file <path>] [--headless|--no-tui]\n"
-      "  -w <num>: Number of worker threads to spawn (default %d)\n"
-      "  -t <sec>: Flow inactivity timeout in seconds (default %d)\n"
-      "  -r <path>: Path to SPI rules configuration file (default %s)\n"
-      "  -g <path>|--log-file <path>: Redirect DPDK logs to this file (default "
-      "%s in TUI, stderr in headless)\n"
-      "  --headless|--no-tui: Run in headless mode without Terminal UI\n",
-      prgname, DEFAULT_WORKERS, DEFAULT_TIMEOUT_SEC, DEFAULT_RULES_FILE,
-      DEFAULT_LOG_FILE);
-}
-
-static int app_parse_args(int argc, char** argv, app_args_t* out_args) {
-  const int decimal_base = 10;
-  out_args->num_workers = DEFAULT_WORKERS;
-  out_args->flow_timeout_seconds = DEFAULT_TIMEOUT_SEC;
-  (void)snprintf(out_args->rules_filepath, sizeof(out_args->rules_filepath),
-                 "%s", DEFAULT_RULES_FILE);
-  (void)snprintf(out_args->log_filepath, sizeof(out_args->log_filepath), "%s",
-                 DEFAULT_LOG_FILE);
-  out_args->log_to_file = false;
-  out_args->headless = false;
-
-  static const struct option long_options[] = {
-      {"workers", required_argument, 0, 'w'},
-      {"timeout", required_argument, 0, 't'},
-      {"rules", required_argument, 0, 'r'},
-      {"log-file", required_argument, 0, 'g'},
-      {"headless", no_argument, 0, 'h'},
-      {"no-tui", no_argument, 0, 'n'},
-      {0, 0, 0, 0}};
-
-  int opt;
-  int option_index = 0;
-  // Reset getopt internal state to allow safe parsing/multiple runs
-  optind = 1;
-
-  // NOLINTNEXTLINE(concurrency-mt-unsafe)
-  while ((opt = getopt_long(argc, argv, "w:t:r:g:", long_options,
-                            &option_index)) != -1) {
-    switch (opt) {
-      case 'w': {
-        char* endptr;
-        long val = strtol(optarg, &endptr, decimal_base);
-        if (*endptr != '\0' || val < 1 || val > MAX_WORKERS) {
-          (void)fprintf(stderr, "Error: workers must be between 1 and %d\n",
-                        MAX_WORKERS);
-          return -1;
-        }
-        out_args->num_workers = (uint16_t)val;
-        break;
-      }
-      case 't': {
-        char* endptr;
-        long val = strtol(optarg, &endptr, decimal_base);
-        if (*endptr != '\0' || val < 1 || val > MAX_TIMEOUT_SEC) {
-          (void)fprintf(stderr,
-                        "Error: timeout must be between 1 and %d seconds\n",
-                        MAX_TIMEOUT_SEC);
-          return -1;
-        }
-        out_args->flow_timeout_seconds = (uint64_t)val;
-        break;
-      }
-      case 'r': {
-        size_t len = strlen(optarg);
-        if (len > MAX_FILE_NAME_LENGTH) {
-          (void)fprintf(stderr,
-                        "Error: rules file path length (%zu) exceeds maximum "
-                        "allowed (%d)\n",
-                        len, MAX_FILE_NAME_LENGTH);
-          return -1;
-        }
-        (void)snprintf(out_args->rules_filepath,
-                       sizeof(out_args->rules_filepath), "%s", optarg);
-        break;
-      }
-      case 'g': {
-        size_t len = strlen(optarg);
-        if (len >= sizeof(out_args->log_filepath)) {
-          (void)fprintf(stderr,
-                        "Error: log file path length (%zu) exceeds maximum "
-                        "allowed (%zu)\n",
-                        len, sizeof(out_args->log_filepath) - 1);
-          return -1;
-        }
-        (void)snprintf(out_args->log_filepath, sizeof(out_args->log_filepath),
-                       "%s", optarg);
-        out_args->log_to_file = true;
-        break;
-      }
-      case 'h':
-      case 'n':
-        out_args->headless = true;
-        break;
-      default:
-        print_usage(argv[0]);
-        return -1;
-    }
-  }
-
-  // Ensure there are no unexpected positional arguments
-  if (optind < argc) {
-    (void)fprintf(stderr, "Error: Unexpected positional argument: %s\n",
-                  argv[optind]);
-    print_usage(argv[0]);
-    return -1;
-  }
-
-  return 0;
-}
 
 struct app {
   /** App arguments */

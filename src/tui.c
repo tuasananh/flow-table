@@ -41,10 +41,6 @@ enum {
   TUI_COLOR_FOOTER
 };
 
-// ---------------------------------------------------------------------------
-// update_single_throughput
-//   Pure function: reads RX/byte counters, updates tui_throughput_t fields.
-// ---------------------------------------------------------------------------
 static void update_single_throughput(tui_throughput_t* tp, uint64_t curr_rx,
                                      uint64_t curr_bytes) {
   uint64_t curr_tsc = rte_get_tsc_cycles();
@@ -73,10 +69,6 @@ static void update_single_throughput(tui_throughput_t* tp, uint64_t curr_rx,
   }
 }
 
-// ---------------------------------------------------------------------------
-// update_throughput
-//   Aggregates and updates all system and worker throughput rolling statistics.
-// ---------------------------------------------------------------------------
 static void update_throughput(tui_t* tui, const app_telemetry_t* telemetry) {
   // Update global throughput
   update_single_throughput(&tui->throughput, telemetry->total_rx_packets,
@@ -90,10 +82,6 @@ static void update_throughput(tui_t* tui, const app_telemetry_t* telemetry) {
   }
 }
 
-// ---------------------------------------------------------------------------
-// draw_dashboard
-//   Pure rendering function. All state accessed via tui_t*.
-// ---------------------------------------------------------------------------
 // NOLINTBEGIN(readability-magic-numbers)
 static void draw_dashboard(tui_t* tui) {
   int max_y;
@@ -310,10 +298,6 @@ static void draw_dashboard(tui_t* tui) {
 }
 // NOLINTEND(readability-magic-numbers)
 
-// ---------------------------------------------------------------------------
-// handle_key
-//   Processes a single keypress. Mutates tui state or fires side effects.
-// ---------------------------------------------------------------------------
 static void handle_key(tui_t* tui, int ch) {
   switch (ch) {
     case 'q':
@@ -343,10 +327,6 @@ static void handle_key(tui_t* tui, int ch) {
   }
 }
 
-// ---------------------------------------------------------------------------
-// tui_thread_func
-//   Entry point for the ncurses event/render loop.
-// ---------------------------------------------------------------------------
 static void* tui_thread_func(void* arg) {
   tui_t* tui = (tui_t*)arg;
 
@@ -392,10 +372,6 @@ static void* tui_thread_func(void* arg) {
   return NULL;
 }
 
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
-
 tui_t* tui_new(app_t* app, volatile _Atomic sig_atomic_t* force_quit) {
   if (app == NULL || force_quit == NULL) {
     return NULL;
@@ -438,7 +414,7 @@ int tui_run(tui_t* tui) {
   if (ret != 0) {
     if (tui->log_file != NULL) {
       rte_openlog_stream(NULL);
-      fclose(tui->log_file);
+      (void)fclose(tui->log_file);
       tui->log_file = NULL;
     }
     return -ret;
@@ -463,7 +439,7 @@ void tui_stop(tui_t* tui) {
 
   if (tui->log_file != NULL) {
     rte_openlog_stream(NULL);
-    fclose(tui->log_file);
+    (void)fclose(tui->log_file);
     tui->log_file = NULL;
   }
 }

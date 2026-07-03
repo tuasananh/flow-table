@@ -1,5 +1,6 @@
 #include "app.h"
 
+#include <getopt.h>
 #include <inttypes.h>
 #include <rte_build_config.h>
 #include <rte_common.h>
@@ -7,6 +8,7 @@
 #include <rte_ether.h>
 #include <rte_launch.h>
 #include <rte_lcore.h>
+#include <rte_log.h>
 #include <rte_malloc.h>
 #include <rte_mbuf.h>
 #include <rte_mbuf_core.h>
@@ -30,17 +32,24 @@
 typedef struct {
   uint16_t num_workers;
   uint64_t flow_timeout_seconds;
-  char rules_filepath[MAX_RULE_FILE_NAME_LENGTH + 1];
+  char rules_filepath[MAX_FILE_NAME_LENGTH + 1];
+  char log_filepath[MAX_FILE_NAME_LENGTH + 1];
+  bool log_to_file;
+  bool headless;
 } app_args_t;
 
 static void print_usage(const char* prgname) {
   printf(
-      "%s [EAL options] -- [-w <num>] [-t <sec>] [-r <path>]\n"
+      "%s [EAL options] -- [-w <num>] [-t <sec>] [-r <path>] [-g "
+      "<path>|--log-file <path>] [--headless|--no-tui]\n"
       "  -w <num>: Number of worker threads to spawn (default %d)\n"
       "  -t <sec>: Flow inactivity timeout in seconds (default %d)\n"
-      "  -r <path>: Path to SPI rules configuration file "
-      "(default %s)\n",
-      prgname, DEFAULT_WORKERS, DEFAULT_TIMEOUT_SEC, DEFAULT_RULES_FILE);
+      "  -r <path>: Path to SPI rules configuration file (default %s)\n"
+      "  -g <path>|--log-file <path>: Redirect DPDK logs to this file (default "
+      "%s in TUI, stderr in headless)\n"
+      "  --headless|--no-tui: Run in headless mode without Terminal UI\n",
+      prgname, DEFAULT_WORKERS, DEFAULT_TIMEOUT_SEC, DEFAULT_RULES_FILE,
+      DEFAULT_LOG_FILE);
 }
 
 static int app_parse_args(int argc, char** argv, app_args_t* out_args) {
@@ -49,48 +58,97 @@ static int app_parse_args(int argc, char** argv, app_args_t* out_args) {
   out_args->flow_timeout_seconds = DEFAULT_TIMEOUT_SEC;
   (void)snprintf(out_args->rules_filepath, sizeof(out_args->rules_filepath),
                  "%s", DEFAULT_RULES_FILE);
+  (void)snprintf(out_args->log_filepath, sizeof(out_args->log_filepath), "%s",
+                 DEFAULT_LOG_FILE);
+  out_args->log_to_file = false;
+  out_args->headless = false;
 
-  for (int i = 1; i < argc; i++) {
-    if (strcmp(argv[i], "-w") == 0) {
-      if (i + 1 >= argc) {
-        (void)fprintf(stderr, "Error: -w option requires an argument\n");
-        return -1;
+  static const struct option long_options[] = {
+      {"workers", required_argument, 0, 'w'},
+      {"timeout", required_argument, 0, 't'},
+      {"rules", required_argument, 0, 'r'},
+      {"log-file", required_argument, 0, 'g'},
+      {"headless", no_argument, 0, 'h'},
+      {"no-tui", no_argument, 0, 'n'},
+      {0, 0, 0, 0}};
+
+  int opt;
+  int option_index = 0;
+  // Reset getopt internal state to allow safe parsing/multiple runs
+  optind = 1;
+
+  // NOLINTNEXTLINE(concurrency-mt-unsafe)
+  while ((opt = getopt_long(argc, argv, "w:t:r:g:", long_options,
+                            &option_index)) != -1) {
+    switch (opt) {
+      case 'w': {
+        char* endptr;
+        long val = strtol(optarg, &endptr, decimal_base);
+        if (*endptr != '\0' || val < 1 || val > MAX_WORKERS) {
+          (void)fprintf(stderr, "Error: workers must be between 1 and %d\n",
+                        MAX_WORKERS);
+          return -1;
+        }
+        out_args->num_workers = (uint16_t)val;
+        break;
       }
-      char* endptr;
-      long val = strtol(argv[++i], &endptr, decimal_base);
-      if (*endptr != '\0' || val < 1 || val > MAX_WORKERS) {
-        (void)fprintf(stderr, "Error: workers must be between 1 and %d\n",
-                      MAX_WORKERS);
-        return -1;
+      case 't': {
+        char* endptr;
+        long val = strtol(optarg, &endptr, decimal_base);
+        if (*endptr != '\0' || val < 1 || val > MAX_TIMEOUT_SEC) {
+          (void)fprintf(stderr,
+                        "Error: timeout must be between 1 and %d seconds\n",
+                        MAX_TIMEOUT_SEC);
+          return -1;
+        }
+        out_args->flow_timeout_seconds = (uint64_t)val;
+        break;
       }
-      out_args->num_workers = (uint16_t)val;
-    } else if (strcmp(argv[i], "-t") == 0) {
-      if (i + 1 >= argc) {
-        (void)fprintf(stderr, "Error: -t option requires an argument\n");
-        return -1;
+      case 'r': {
+        size_t len = strlen(optarg);
+        if (len > MAX_FILE_NAME_LENGTH) {
+          (void)fprintf(stderr,
+                        "Error: rules file path length (%zu) exceeds maximum "
+                        "allowed (%d)\n",
+                        len, MAX_FILE_NAME_LENGTH);
+          return -1;
+        }
+        (void)snprintf(out_args->rules_filepath,
+                       sizeof(out_args->rules_filepath), "%s", optarg);
+        break;
       }
-      char* endptr;
-      long val = strtol(argv[++i], &endptr, decimal_base);
-      if (*endptr != '\0' || val < 1 || val > MAX_TIMEOUT_SEC) {
-        (void)fprintf(stderr,
-                      "Error: timeout must be between 1 and %d seconds\n",
-                      MAX_TIMEOUT_SEC);
-        return -1;
+      case 'g': {
+        size_t len = strlen(optarg);
+        if (len >= sizeof(out_args->log_filepath)) {
+          (void)fprintf(stderr,
+                        "Error: log file path length (%zu) exceeds maximum "
+                        "allowed (%zu)\n",
+                        len, sizeof(out_args->log_filepath) - 1);
+          return -1;
+        }
+        (void)snprintf(out_args->log_filepath, sizeof(out_args->log_filepath),
+                       "%s", optarg);
+        out_args->log_to_file = true;
+        break;
       }
-      out_args->flow_timeout_seconds = (uint64_t)val;
-    } else if (strcmp(argv[i], "-r") == 0 || strcmp(argv[i], "--rules") == 0) {
-      if (i + 1 >= argc) {
-        (void)fprintf(stderr,
-                      "Error: -r/--rules option requires an argument\n");
+      case 'h':
+      case 'n':
+        out_args->headless = true;
+        break;
+      default:
+        print_usage(argv[0]);
         return -1;
-      }
-      (void)snprintf(out_args->rules_filepath, sizeof(out_args->rules_filepath),
-                     "%s", argv[++i]);
-    } else {
-      print_usage(argv[0]);
-      return -1;
     }
   }
+
+  // Ensure there are no unexpected positional arguments
+  if (optind < argc) {
+    (void)fprintf(stderr, "Error: Unexpected positional argument: %s\n",
+                  argv[optind]);
+    print_usage(argv[0]);
+    return -1;
+  }
+
   return 0;
 }
 
@@ -115,6 +173,8 @@ struct app {
   tui_t* tui;
   /** Pointer to the global atomic shutdown flag owned by main */
   volatile _Atomic sig_atomic_t* force_quit;
+  /** File pointer for log redirection in headless mode */
+  FILE* headless_log_file;
 };
 
 static int local_init_port(uint16_t port_id, struct rte_mempool* mbuf_pool) {
@@ -299,9 +359,23 @@ app_t* app_create(int argc, char** argv,
     rte_exit(EXIT_FAILURE, "Failed to init dispatcher\n");
   }
 
-  app->tui = tui_new(app, app->force_quit);
-  if (app->tui == NULL) {
-    printf("Warning: TUI initialization failed. Running in headless mode.\n");
+  if (app->args.headless) {
+    app->tui = NULL;
+    if (app->args.log_to_file) {
+      app->headless_log_file = fopen(app->args.log_filepath, "a+");
+      if (app->headless_log_file != NULL) {
+        rte_openlog_stream(app->headless_log_file);
+      } else {
+        (void)fprintf(stderr,
+                      "Warning: Cannot open log file %s. Logging to stderr.\n",
+                      app->args.log_filepath);
+      }
+    }
+  } else {
+    app->tui = tui_new(app, app->force_quit);
+    if (app->tui == NULL) {
+      printf("Warning: TUI initialization failed. Running in headless mode.\n");
+    }
   }
 
   return app;
@@ -372,6 +446,12 @@ void app_free(app_t* app) {
   printf("Mempool availability on exit: %u / %u (in-use: %u)\n", avail,
          app->mbuf_pool->size, app->mbuf_pool->size - avail);
   rte_mempool_free(app->mbuf_pool);
+
+  if (app->headless_log_file != NULL) {
+    rte_openlog_stream(NULL);
+    (void)fclose(app->headless_log_file);
+    app->headless_log_file = NULL;
+  }
 
   printf("\n--- DPDK Heap Stats on Exit ---\n");
   rte_malloc_dump_stats(stdout, NULL);
@@ -538,4 +618,25 @@ const char* app_get_rules_filepath(const app_t* app) {
     return NULL;
   }
   return app->args.rules_filepath;
+}
+
+const char* app_get_log_filepath(const app_t* app) {
+  if (app == NULL) {
+    return NULL;
+  }
+  return app->args.log_filepath;
+}
+
+bool app_is_log_to_file(const app_t* app) {
+  if (app == NULL) {
+    return false;
+  }
+  return app->args.log_to_file;
+}
+
+bool app_is_headless(const app_t* app) {
+  if (app == NULL) {
+    return false;
+  }
+  return app->args.headless;
 }

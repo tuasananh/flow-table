@@ -8,6 +8,7 @@
 #include <rte_build_config.h>
 #include <rte_cycles.h>
 #include <rte_lcore.h>
+#include <rte_log.h>
 #include <rte_malloc.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -423,10 +424,23 @@ int tui_run(tui_t* tui) {
     return -EALREADY;
   }
 
+  const char* log_path = app_get_log_filepath(tui->app);
+  if (log_path != NULL) {
+    tui->log_file = fopen(log_path, "a+");
+    if (tui->log_file != NULL) {
+      rte_openlog_stream(tui->log_file);
+    }
+  }
+
   atomic_store_explicit(&tui->stop_flag, false, memory_order_relaxed);
 
   int ret = pthread_create(&tui->thread_id, NULL, tui_thread_func, tui);
   if (ret != 0) {
+    if (tui->log_file != NULL) {
+      rte_openlog_stream(NULL);
+      fclose(tui->log_file);
+      tui->log_file = NULL;
+    }
     return -ret;
   }
 
@@ -446,6 +460,12 @@ void tui_stop(tui_t* tui) {
   atomic_store_explicit(&tui->stop_flag, true, memory_order_relaxed);
   (void)pthread_join(tui->thread_id, NULL);
   tui->thread_running = false;
+
+  if (tui->log_file != NULL) {
+    rte_openlog_stream(NULL);
+    fclose(tui->log_file);
+    tui->log_file = NULL;
+  }
 }
 
 void tui_free(tui_t* tui) {

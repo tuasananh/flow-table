@@ -5,6 +5,7 @@
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <stdint.h>
 #include <time.h>
 
@@ -50,6 +51,8 @@ typedef struct tui {
   tui_throughput_t throughput;
   tui_throughput_t worker_throughput[MAX_WORKERS];
   tui_notification_t reload_notif;
+  /* File pointer for redirected DPDK logs during TUI run */
+  FILE* log_file;
 } tui_t;
 
 /**

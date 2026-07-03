@@ -29,9 +29,10 @@ enum {
   /** Max SPI Rule name length */
   MAX_RULE_NAME_LENGTH = 64,
   /** Max rule file name length */
-  MAX_RULE_FILE_NAME_LENGTH = 255
+  MAX_FILE_NAME_LENGTH = 255
 };
 
 #define DEFAULT_RULES_FILE "rules.cfg"
+#define DEFAULT_LOG_FILE "flowtable.log"
 
 #endif /* COMMON_H */

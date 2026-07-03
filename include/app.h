@@ -121,4 +121,28 @@ int app_reload_rules(app_t* app, const char* filepath);
  */
 const char* app_get_rules_filepath(const app_t* app);
 
+/**
+ * @brief Get the configured log filepath.
+ *
+ * @param app Pointer to the application context.
+ * @return Const pointer to the log filepath string, or NULL if app is invalid.
+ */
+const char* app_get_log_filepath(const app_t* app);
+
+/**
+ * @brief Check if log redirection to a file is explicitly enabled.
+ *
+ * @param app Pointer to the application context.
+ * @return True if log redirection is enabled, false otherwise.
+ */
+bool app_is_log_to_file(const app_t* app);
+
+/**
+ * @brief Check if the application is running in headless mode.
+ *
+ * @param app Pointer to the application context.
+ * @return True if headless, false otherwise.
+ */
+bool app_is_headless(const app_t* app);
+
 #endif /* APP_H */

@@ -6,11 +6,8 @@
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
-#include <stdio.h>
-#include <time.h>
 
 #include "app.h"
-#include "common.h"
 
 /**
  * @brief Rolling state for PPS / Mbps throughput calculation.
@@ -36,24 +33,7 @@ typedef struct tui_notification {
  *
  * Allocated and initialized by tui_new(). Caller is responsible for lifetime.
  */
-typedef struct tui {
-  /* Thread lifecycle */
-  pthread_t thread_id;
-  atomic_bool stop_flag;
-  bool thread_running;
-
-  /* External references (not owned by this struct) */
-  app_t* app;
-  volatile _Atomic sig_atomic_t* force_quit;
-  time_t start_time;
-
-  /* Grouped sub-states */
-  tui_throughput_t throughput;
-  tui_throughput_t worker_throughput[MAX_WORKERS];
-  tui_notification_t reload_notif;
-  /* File pointer for redirected DPDK logs during TUI run */
-  FILE* log_file;
-} tui_t;
+typedef struct tui tui_t;
 
 /**
  * @brief Allocate and initialize the ncurses TUI dashboard context.

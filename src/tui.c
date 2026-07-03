@@ -22,9 +22,29 @@
 
 #include "app.h"
 #include "app_args.h"
+#include "common.h"
 #include "flow_table.h"
 #include "spi_rules.h"
 #include "worker.h"
+
+struct tui {
+  /* Thread lifecycle */
+  pthread_t thread_id;
+  atomic_bool stop_flag;
+  bool thread_running;
+
+  /* External references (not owned by this struct) */
+  app_t* app;
+  volatile _Atomic sig_atomic_t* force_quit;
+  time_t start_time;
+
+  /* Grouped sub-states */
+  tui_throughput_t throughput;
+  tui_throughput_t worker_throughput[MAX_WORKERS];
+  tui_notification_t reload_notif;
+  /* File pointer for redirected DPDK logs during TUI run */
+  FILE* log_file;
+};
 
 static const double POINT_ONE_SECONDS = 0.1;
 static const double MEGA_MULTIPLIER = 1e-6;
@@ -184,9 +204,9 @@ static void draw_dashboard(tui_t* tui) {
     mvprintw(7, 2, "CONFIG:");
     attroff(COLOR_PAIR(TUI_COLOR_BORDERS));
     mvprintw(7, 10,
-             "port=%-2u  workers=%-2u  timeout=%-4lus  "
-             "capacity=%-8u  ring=%-7u  pool=%-7u  cache=%-4u  "
-             "aging-chunks=%-4u",
+             "port=%u  workers=%u  timeout=%lus  "
+             "capacity=%u  ring=%u  pool=%u  cache=%u  "
+             "aging-chunks=%u",
              args->port_id, args->num_workers, args->flow_timeout_seconds,
              args->flow_capacity, args->ring_size, args->pool_size,
              args->cache_size, args->aging_chunks);

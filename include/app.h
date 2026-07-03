@@ -8,6 +8,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "app_args.h"
 #include "common.h"
 #include "flow_table.h"
 #include "spi_rules.h"
@@ -129,5 +130,13 @@ const char* app_get_rules_filepath(const app_t* app);
  * @return Const pointer to the log filepath string, or NULL if app is invalid.
  */
 const char* app_get_log_filepath(const app_t* app);
+
+/**
+ * @brief Get a read-only pointer to the parsed application arguments.
+ *
+ * @param app Pointer to the application context.
+ * @return Const pointer to app_args_t, or NULL if app is invalid.
+ */
+const app_args_t* app_get_args(const app_t* app);
 
 #endif /* APP_H */

@@ -21,6 +21,7 @@
 #include <unistd.h>
 
 #include "app.h"
+#include "app_args.h"
 #include "flow_table.h"
 #include "spi_rules.h"
 #include "worker.h"
@@ -175,18 +176,37 @@ static void draw_dashboard(tui_t* tui) {
              telemetry.flow_table_stats.timeout_flows);
   }
 
-  mvhline(6, 1, ACS_HLINE, max_x - 2);
+  // 3. Config Rows (span full width)
+  const app_args_t* args = app_get_args(tui->app);
+  if (args != NULL) {
+    mvhline(6, 1, ACS_HLINE, max_x - 2);
+    attron(COLOR_PAIR(TUI_COLOR_BORDERS));
+    mvprintw(7, 2, "CONFIG:");
+    attroff(COLOR_PAIR(TUI_COLOR_BORDERS));
+    mvprintw(7, 10,
+             "port=%-2u  workers=%-2u  timeout=%-4lus  "
+             "capacity=%-8u  ring=%-7u  pool=%-7u  cache=%-4u  "
+             "aging-chunks=%-4u",
+             args->port_id, args->num_workers, args->flow_timeout_seconds,
+             args->flow_capacity, args->ring_size, args->pool_size,
+             args->cache_size, args->aging_chunks);
+    mvprintw(8, 10, "rules=%.60s  log=%.60s",
+             args->rules_filepath[0] ? args->rules_filepath : "(none)",
+             (int)args->log_to_file ? args->log_filepath : "(stderr)");
+  }
+
+  mvhline(9, 1, ACS_HLINE, max_x - 2);
 
   // 4. Workers Detail Table
-  mvprintw(7, 4, "=== WORKER CORES METRICS ===");
+  mvprintw(10, 4, "=== WORKER CORES METRICS ===");
   attron(A_UNDERLINE | A_BOLD);
-  mvprintw(8, 2,
+  mvprintw(11, 2,
            "ID  lcore  PPS        Rx Pkts    Tx Pkts    RuleDrop   TxqDrop    "
            "RingDrop   HTTP       "
            "HTTPS      DNS        TCP        UDP        OTHER");
   attroff(A_UNDERLINE | A_BOLD);
 
-  for (uint16_t i = 0; i < num_workers && i < (uint16_t)(max_y - 18); i++) {
+  for (uint16_t i = 0; i < num_workers && i < (uint16_t)(max_y - 21); i++) {
     const worker_stats_t* w_stats = &telemetry.workers[i].stats;
 
     double w_pps = tui->worker_throughput[i].current_pps;
@@ -199,7 +219,7 @@ static void draw_dashboard(tui_t* tui) {
       (void)snprintf(pps_str, sizeof(pps_str), "%.1f", w_pps);
     }
 
-    mvprintw(9 + i, 2, "%-3d %-6u %-10s %-10lu %-10lu ",
+    mvprintw(12 + i, 2, "%-3d %-6u %-10s %-10lu %-10lu ",
              telemetry.workers[i].worker_id, telemetry.workers[i].lcore_id,
              pps_str, w_stats->received_packets, w_stats->forwarded_packets);
 
@@ -234,7 +254,7 @@ static void draw_dashboard(tui_t* tui) {
   }
 
   // 5. SPI Rule Hits Stats
-  int rule_section_y = 10 + num_workers;
+  int rule_section_y = 13 + num_workers;
   if (rule_section_y < max_y - 4) {
     mvhline(rule_section_y, 1, ACS_HLINE, max_x - 2);
     mvprintw(rule_section_y + 1, 4, "=== SPI FILTERING RULES ===");

@@ -463,3 +463,10 @@ const char* app_get_log_filepath(const app_t* app) {
   }
   return app->args.log_filepath;
 }
+
+const app_args_t* app_get_args(const app_t* app) {
+  if (app == NULL) {
+    return NULL;
+  }
+  return &app->args;
+}

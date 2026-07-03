@@ -27,6 +27,7 @@
 #include "flow_table.h"
 #include "spi_rules.h"
 #include "tui.h"
+#include "utils.h"
 #include "worker.h"
 
 struct app {
@@ -54,51 +55,6 @@ struct app {
   FILE* headless_log_file;
 };
 
-static int local_init_port(uint16_t port_id, struct rte_mempool* mbuf_pool) {
-  struct rte_eth_conf port_conf = {
-      .rxmode = {.max_lro_pkt_size = RTE_ETHER_MAX_LEN}};
-
-  const uint16_t nb_rx_queues = 1;
-  const uint16_t nb_tx_queues = 1;
-
-  int ret =
-      rte_eth_dev_configure(port_id, nb_rx_queues, nb_tx_queues, &port_conf);
-  if (ret != 0) {
-    return ret;
-  }
-
-  for (uint16_t q = 0; q < nb_rx_queues; q++) {
-    const uint16_t nb_rx_desc = 1024;
-    ret =
-        rte_eth_rx_queue_setup(port_id, q, nb_rx_desc,
-                               rte_eth_dev_socket_id(port_id), NULL, mbuf_pool);
-    if (ret < 0) {
-      return ret;
-    }
-  }
-
-  for (uint16_t q = 0; q < nb_tx_queues; q++) {
-    const uint16_t nb_tx_desc = 1024;
-    ret = rte_eth_tx_queue_setup(port_id, q, nb_tx_desc,
-                                 rte_eth_dev_socket_id(port_id), NULL);
-    if (ret < 0) {
-      return ret;
-    }
-  }
-
-  ret = rte_eth_dev_start(port_id);
-  if (ret < 0) {
-    return ret;
-  }
-
-  ret = rte_eth_promiscuous_enable(port_id);
-  if (ret < 0) {
-    return ret;
-  }
-
-  return 0;
-}
-
 app_t* app_create(int argc, char** argv,
                   volatile _Atomic sig_atomic_t* force_quit) {
   app_args_t args;
@@ -107,7 +63,6 @@ app_t* app_create(int argc, char** argv,
   }
 
   uint16_t nb_ports = rte_eth_dev_count_avail();
-
   if (nb_ports == 0) {
     rte_exit(EXIT_FAILURE, "No Ethernet ports found\n");
   }
@@ -119,39 +74,34 @@ app_t* app_create(int argc, char** argv,
   struct rte_mempool* mbuf_pool =
       rte_pktmbuf_pool_create("mbuf_pool", POOL_SIZE, CACHE_SIZE, 0,
                               RTE_MBUF_DEFAULT_BUF_SIZE, socket_id);
-
   if (mbuf_pool == NULL) {
     rte_exit(EXIT_FAILURE, "Failed to allocate mbuf pool\n");
   }
 
   uint16_t port_id = 0;
-
-  if (local_init_port(port_id, mbuf_pool) < 0) {
-    rte_mempool_free(mbuf_pool);
-    rte_exit(EXIT_FAILURE, "Failed to init port\n");
+  if (init_port(port_id, mbuf_pool) < 0) {
+    (void)fprintf(stderr, "Error: Failed to init port %u\n", port_id);
+    goto err_pool;
   }
 
   flow_table_t* flow_table =
       flow_table_new(socket_id, args.flow_timeout_seconds);
   if (flow_table == NULL) {
-    rte_mempool_free(mbuf_pool);
-    rte_exit(EXIT_FAILURE, "Failed to init flow table\n");
+    (void)fprintf(stderr, "Error: Failed to init flow table\n");
+    goto err_port;
   }
 
   spi_rule_engine_t* rule_engine = spi_rule_engine_new();
   if (rule_engine == NULL) {
-    flow_table_free(flow_table);
-    rte_mempool_free(mbuf_pool);
-    rte_exit(EXIT_FAILURE, "Failed to init rule engine\n");
+    (void)fprintf(stderr, "Error: Failed to init rule engine\n");
+    goto err_flow_table;
   }
 
   app_t* app =
       rte_zmalloc_socket("app", sizeof(app_t), RTE_CACHE_LINE_SIZE, socket_id);
   if (app == NULL) {
-    spi_rule_engine_free(rule_engine);
-    flow_table_free(flow_table);
-    rte_mempool_free(mbuf_pool);
-    rte_exit(EXIT_FAILURE, "Cannot allocate app.\n");
+    (void)fprintf(stderr, "Error: Cannot allocate app memory context.\n");
+    goto err_rule_engine;
   }
 
   app->args = args;
@@ -160,6 +110,7 @@ app_t* app_create(int argc, char** argv,
   app->mbuf_pool = mbuf_pool;
   app->flow_table = flow_table;
   app->rule_engine = rule_engine;
+  app->headless_log_file = NULL;
 
   if (spi_rule_engine_load_rules(app->rule_engine, app->args.rules_filepath) <
       0) {
@@ -208,17 +159,11 @@ app_t* app_create(int argc, char** argv,
       }
       app->args.num_workers = worker_idx;
     }
+  }
 
-    if (app->args.num_workers == 0) {
-      (void)fprintf(stderr,
-                    "No worker cores available. Specify more cores using -l "
-                    "option.\n");
-      rte_free(app);
-      spi_rule_engine_free(rule_engine);
-      flow_table_free(flow_table);
-      rte_mempool_free(mbuf_pool);
-      rte_exit(EXIT_FAILURE, "Failed to init workers");
-    }
+  if (app->args.num_workers == 0) {
+    (void)fprintf(stderr, "Error: No worker cores available.\n");
+    goto err_app;
   }
 
   unsigned int dispatcher_rcu_thread_id = app->args.num_workers;
@@ -226,14 +171,8 @@ app_t* app_create(int argc, char** argv,
       dispatcher_new(app->flow_table, app->worker_rings, app->args.num_workers,
                      app->port_id, socket_id, dispatcher_rcu_thread_id);
   if (app->dispatcher == NULL) {
-    for (uint16_t i = 0; i < app->args.num_workers; i++) {
-      worker_free(app->workers[i]);
-    }
-    rte_free(app);
-    spi_rule_engine_free(rule_engine);
-    flow_table_free(flow_table);
-    rte_mempool_free(mbuf_pool);
-    rte_exit(EXIT_FAILURE, "Failed to init dispatcher\n");
+    (void)fprintf(stderr, "Error: Failed to init dispatcher\n");
+    goto err_workers;
   }
 
   if (app->args.headless) {
@@ -256,6 +195,25 @@ app_t* app_create(int argc, char** argv,
   }
 
   return app;
+
+err_workers:
+  for (uint16_t i = 0; i < app->args.num_workers; i++) {
+    worker_free(app->workers[i]);
+  }
+err_app:
+  rte_free(app);
+err_rule_engine:
+  spi_rule_engine_free(rule_engine);
+err_flow_table:
+  flow_table_free(flow_table);
+err_port:
+  (void)rte_eth_dev_stop(port_id);
+  (void)rte_eth_dev_close(port_id);
+err_pool:
+  rte_mempool_free(mbuf_pool);
+  rte_exit(EXIT_FAILURE,
+           "Initialization failed. Cleaned up allocated resources.\n");
+  return NULL;
 }
 
 int app_run(app_t* app) {
@@ -421,48 +379,38 @@ void app_get_telemetry(const app_t* app, app_telemetry_t* telemetry) {
   }
   memset(telemetry, 0, sizeof(app_telemetry_t));
 
-  uint16_t num_workers = app->dispatcher ? app->dispatcher->num_workers : 0;
-  telemetry->num_workers = num_workers;
+  telemetry->num_workers = app->args.num_workers;
   telemetry->rule_engine = app->rule_engine;
 
-  for (uint16_t i = 0; i < num_workers; i++) {
-    if (app->workers[i] != NULL) {
-      worker_stats_t w_stats;
-      worker_get_stats(app->workers[i], &w_stats);
+  for (uint16_t i = 0; i < app->args.num_workers; i++) {
+    worker_stats_t w_stats;
+    worker_get_stats(app->workers[i], &w_stats);
 
-      telemetry->total_tx_packets += w_stats.forwarded_packets;
-      telemetry->total_rule_dropped += w_stats.rule_dropped_packets;
-      telemetry->total_tx_dropped += w_stats.tx_queue_dropped_packets;
-      telemetry->total_bytes += w_stats.total_bytes;
+    telemetry->total_tx_packets += w_stats.forwarded_packets;
+    telemetry->total_rule_dropped += w_stats.rule_dropped_packets;
+    telemetry->total_tx_dropped += w_stats.tx_queue_dropped_packets;
+    telemetry->total_bytes += w_stats.total_bytes;
 
-      telemetry->workers[i].worker_id = app->workers[i]->worker_id;
-      telemetry->workers[i].lcore_id = app->workers[i]->lcore_id;
-      telemetry->workers[i].stats = w_stats;
-      telemetry->workers[i].ring_dropped_packets =
-          app->dispatcher
-              ? app->dispatcher->stats.worker_ring_dropped_packets[i]
-              : 0;
-    }
+    telemetry->workers[i].worker_id = app->workers[i]->worker_id;
+    telemetry->workers[i].lcore_id = app->workers[i]->lcore_id;
+    telemetry->workers[i].stats = w_stats;
+    telemetry->workers[i].ring_dropped_packets =
+        app->dispatcher->stats.worker_ring_dropped_packets[i];
   }
 
-  if (app->dispatcher != NULL) {
-    telemetry->dispatcher_received_packets =
-        app->dispatcher->stats.received_packets;
-    telemetry->dispatcher_ring_dropped =
-        app->dispatcher->stats.ring_full_dropped_packets;
-    telemetry->dispatcher_routed_packets =
-        app->dispatcher->stats.routed_packets;
-    // Set total_rx_packets to dispatcher received_packets so the global RX
-    // count represents absolute link ingress packets.
-    telemetry->total_rx_packets = telemetry->dispatcher_received_packets;
-  }
+  telemetry->dispatcher_received_packets =
+      app->dispatcher->stats.received_packets;
+  telemetry->dispatcher_ring_dropped =
+      app->dispatcher->stats.ring_full_dropped_packets;
+  telemetry->dispatcher_routed_packets = app->dispatcher->stats.routed_packets;
+  // Set total_rx_packets to dispatcher received_packets so the global RX
+  // count represents absolute link ingress packets.
+  telemetry->total_rx_packets = telemetry->dispatcher_received_packets;
 
-  if (app->flow_table != NULL) {
-    flow_table_stats_t ft_stats;
-    if (flow_table_get_stats(app->flow_table, &ft_stats) == 0) {
-      telemetry->flow_table_stats = ft_stats;
-      telemetry->flow_table_stats_valid = true;
-    }
+  flow_table_stats_t ft_stats;
+  if (flow_table_get_stats(app->flow_table, &ft_stats) == 0) {
+    telemetry->flow_table_stats = ft_stats;
+    telemetry->flow_table_stats_valid = true;
   }
 }
 
@@ -471,16 +419,11 @@ void app_reset_stats(app_t* app) {
     return;
   }
 
-  uint16_t num_workers = app->dispatcher ? app->dispatcher->num_workers : 0;
-  for (uint16_t i = 0; i < num_workers; i++) {
-    if (app->workers[i] != NULL) {
-      worker_clear_stats(app->workers[i]);
-    }
+  for (uint16_t i = 0; i < app->args.num_workers; i++) {
+    worker_clear_stats(app->workers[i]);
   }
 
-  if (app->dispatcher != NULL) {
-    dispatcher_clear_stats(app->dispatcher);
-  }
+  dispatcher_clear_stats(app->dispatcher);
 }
 
 int app_reload_rules(app_t* app, const char* filepath) {

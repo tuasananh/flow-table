@@ -406,6 +406,8 @@ void app_print_telemetry(app_t* app) {
            stats->rule_dropped_packets);
     printf("  TX Queue Dropped Packets:     %" PRIu64 "\n",
            stats->tx_queue_dropped_packets);
+    printf("  Ring Dropped Packets:         %" PRIu64 "\n",
+           telemetry.workers[i].ring_dropped_packets);
     printf("  Total Bytes:                  %" PRIu64 "\n", stats->total_bytes);
     printf("  Traffic Protocol Counts:\n");
     printf("    HTTP:                       %" PRIu64 "\n",
@@ -476,6 +478,10 @@ void app_get_telemetry(const app_t* app, app_telemetry_t* telemetry) {
       telemetry->workers[i].worker_id = app->workers[i]->worker_id;
       telemetry->workers[i].lcore_id = app->workers[i]->lcore_id;
       telemetry->workers[i].stats = w_stats;
+      telemetry->workers[i].ring_dropped_packets =
+          app->dispatcher
+              ? app->dispatcher->stats.worker_ring_dropped_packets[i]
+              : 0;
     }
   }
 

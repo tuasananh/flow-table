@@ -42,6 +42,7 @@ typedef struct {
     uint8_t worker_id;
     unsigned int lcore_id;
     worker_stats_t stats;
+    uint64_t ring_dropped_packets;
   } workers[MAX_WORKERS];
 
   spi_rule_engine_t* rule_engine;

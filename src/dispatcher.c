@@ -115,6 +115,7 @@ int dispatch_packet_burst(dispatcher_t* dispatcher, struct rte_mbuf** pkts,
     if (unlikely(err < 0)) {
       rte_pktmbuf_free(pkts[i]);
       total_dropped++;
+      dispatcher->stats.worker_ring_dropped_packets[worker_id]++;
     } else {
       total_routed++;
     }
@@ -156,5 +157,7 @@ void dispatcher_clear_stats(dispatcher_t* dispatcher) {
     dispatcher->stats.received_packets = 0;
     dispatcher->stats.routed_packets = 0;
     dispatcher->stats.ring_full_dropped_packets = 0;
+    memset(dispatcher->stats.worker_ring_dropped_packets, 0,
+           sizeof(dispatcher->stats.worker_ring_dropped_packets));
   }
 }

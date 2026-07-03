@@ -100,10 +100,10 @@ static void draw_dashboard(tui_t* tui) {
 
   werase(stdscr);
 
-  if (max_y < 24 || max_x < 80) {
+  if (max_y < 24 || max_x < 140) {
     attron(COLOR_PAIR(TUI_COLOR_DROPS) | A_BOLD);
-    mvprintw(max_y / 2, (max_x - 38) / 2,
-             "Terminal too small. Please resize to 80x24!");
+    mvprintw(max_y / 2, (max_x - 44) / 2,
+             "Terminal too small. Please resize to 140x24!");
     attroff(COLOR_PAIR(TUI_COLOR_DROPS) | A_BOLD);
     wrefresh(stdscr);
     return;
@@ -192,7 +192,7 @@ static void draw_dashboard(tui_t* tui) {
   attron(A_UNDERLINE | A_BOLD);
   mvprintw(8, 2,
            "ID  lcore  PPS        Rx Pkts    Tx Pkts    RuleDrop   TxqDrop    "
-           "HTTP       "
+           "RingDrop   HTTP       "
            "HTTPS      DNS        TCP        UDP        OTHER");
   attroff(A_UNDERLINE | A_BOLD);
 
@@ -224,6 +224,14 @@ static void draw_dashboard(tui_t* tui) {
     if (w_stats->tx_queue_dropped_packets > 0) {
       attron(COLOR_PAIR(TUI_COLOR_DROPS));
       printw("%-10lu ", w_stats->tx_queue_dropped_packets);
+      attroff(COLOR_PAIR(TUI_COLOR_DROPS));
+    } else {
+      printw("0          ");
+    }
+
+    if (telemetry.workers[i].ring_dropped_packets > 0) {
+      attron(COLOR_PAIR(TUI_COLOR_DROPS));
+      printw("%-10lu ", telemetry.workers[i].ring_dropped_packets);
       attroff(COLOR_PAIR(TUI_COLOR_DROPS));
     } else {
       printw("0          ");

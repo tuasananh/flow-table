@@ -10,6 +10,7 @@
 #include <stdatomic.h>
 #include <stdint.h>
 
+#include "common.h"
 #include "flow_table.h"
 
 /**
@@ -25,6 +26,8 @@ typedef struct dispatcher_stats {
   uint64_t routed_packets;
   /** Total packets dropped because target worker's ring was full */
   uint64_t ring_full_dropped_packets;
+  /** Per-worker ring dropped packets count */
+  uint64_t worker_ring_dropped_packets[MAX_WORKERS];
 } dispatcher_stats_t;
 
 typedef struct dispatcher {

@@ -142,6 +142,7 @@ static void test_dispatcher_ring_full(struct rte_mempool* pool) {
   assert(routed == 1);
   assert(dispatcher->stats.routed_packets == 1);
   assert(dispatcher->stats.ring_full_dropped_packets == 2);
+  assert(dispatcher->stats.worker_ring_dropped_packets[0] == 2);
   assert(rte_ring_count(rings[0]) == 1);
 
   // Dropped packets must be freed back to the mempool.

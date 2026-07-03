@@ -136,32 +136,4 @@ void worker_get_stats(const worker_t* worker, worker_stats_t* out_stats);
  */
 void worker_clear_stats(worker_t* worker);
 
-/**
- * @brief Initialize worker group contexts.
- *
- * Scans the CPU coremask, maps physical worker cores, and allocations their
- * contexts.
- *
- * @param workers Array of worker pointers.
- * @param worker_rings Array of worker ring pointers.
- * @param num_workers Pointer to count of workers.
- * @param table Flow table pointer.
- * @param rule_engine Rules engine pointer.
- * @param port_id TX port ID.
- * @return 0 on success, negative error code on failure.
- */
-int worker_group_init(worker_t** workers, struct rte_ring** worker_rings,
-                      uint16_t* num_workers, flow_table_t* table,
-                      spi_rule_engine_t* rule_engine, uint16_t port_id);
-
-/**
- * @brief Stop worker group loops.
- *
- * Signals all workers to exit their packet processing loops.
- *
- * @param workers Array of worker contexts.
- * @param num_workers Number of workers in the group.
- */
-void worker_group_shutdown(worker_t** workers, uint16_t num_workers);
-
 #endif /* WORKER_H */

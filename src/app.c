@@ -86,6 +86,8 @@ static int app_parse_args(int argc, char** argv, app_args_t* out_args) {
 }
 
 struct app {
+  /** App arguments */
+  app_args_t args;
   /** Assigned Ethernet port ID */
   uint16_t port_id;
   /** Global mbuf packet pool */
@@ -166,50 +168,61 @@ app_t* app_create(int argc, char** argv,
     return NULL;
   }
 
-  int socket_id = (int)rte_socket_id();
-
-  app_t* app =
-      rte_zmalloc_socket("app", sizeof(app_t), RTE_CACHE_LINE_SIZE, socket_id);
-  if (app == NULL) {
-    rte_exit(EXIT_FAILURE, "Cannot allocate app.\n");
-  }
-
   uint16_t nb_ports = rte_eth_dev_count_avail();
 
   if (nb_ports == 0) {
     rte_exit(EXIT_FAILURE, "No Ethernet ports found\n");
   }
 
-  app->port_id = 0;
-  app->force_quit = force_quit;
+  int socket_id = (int)rte_socket_id();
 
-  const uint32_t POOL_SIZE = 16384;
+  const uint32_t POOL_SIZE = 262144;
   const uint32_t CACHE_SIZE = 128;
-  app->mbuf_pool =
+  struct rte_mempool* mbuf_pool =
       rte_pktmbuf_pool_create("mbuf_pool", POOL_SIZE, CACHE_SIZE, 0,
                               RTE_MBUF_DEFAULT_BUF_SIZE, socket_id);
-  if (app->mbuf_pool == NULL) {
-    rte_free(app);
+
+  if (mbuf_pool == NULL) {
     rte_exit(EXIT_FAILURE, "Failed to allocate mbuf pool\n");
   }
 
-  if (local_init_port(app->port_id, app->mbuf_pool) < 0) {
-    rte_mempool_free(app->mbuf_pool);
-    rte_free(app);
+  uint16_t port_id = 0;
+
+  if (local_init_port(port_id, mbuf_pool) < 0) {
+    rte_mempool_free(mbuf_pool);
     rte_exit(EXIT_FAILURE, "Failed to init port\n");
   }
 
-  app->flow_table = flow_table_new(socket_id, args.flow_timeout_seconds);
-  if (app->flow_table == NULL) {
-    app_free(app);
+  flow_table_t* flow_table =
+      flow_table_new(socket_id, args.flow_timeout_seconds);
+  if (flow_table == NULL) {
+    rte_mempool_free(mbuf_pool);
     rte_exit(EXIT_FAILURE, "Failed to init flow table\n");
   }
 
-  app->rule_engine = spi_rule_engine_new();
-  if (app->rule_engine == NULL) {
-    app_free(app);
+  spi_rule_engine_t* rule_engine = spi_rule_engine_new();
+  if (rule_engine == NULL) {
+    flow_table_free(flow_table);
+    rte_mempool_free(mbuf_pool);
     rte_exit(EXIT_FAILURE, "Failed to init rule engine\n");
   }
+
+  app_t* app =
+      rte_zmalloc_socket("app", sizeof(app_t), RTE_CACHE_LINE_SIZE, socket_id);
+  if (app == NULL) {
+    spi_rule_engine_free(rule_engine);
+    flow_table_free(flow_table);
+    rte_mempool_free(mbuf_pool);
+    rte_exit(EXIT_FAILURE, "Cannot allocate app.\n");
+  }
+
+  app->args = args;
+  app->port_id = port_id;
+  app->force_quit = force_quit;
+  app->mbuf_pool = mbuf_pool;
+  app->flow_table = flow_table;
+  app->rule_engine = rule_engine;
+
   if (spi_rule_engine_load_rules(app->rule_engine, "rules.cfg") < 0) {
     printf(
         "Warning: Cannot load rules.cfg. SPI filtering will be bypass-only.\n");
@@ -217,37 +230,81 @@ app_t* app_create(int argc, char** argv,
     printf("Loaded SPI rules from rules.cfg successfully.\n");
   }
 
-  uint16_t num_workers_to_init = args.num_workers;
-  if (worker_group_init(app->workers, app->worker_rings, &num_workers_to_init,
-                        app->flow_table, app->rule_engine, app->port_id) < 0) {
-    app_free(app);
-    rte_exit(EXIT_FAILURE, "Failed to init workers\n");
+  {
+    unsigned int lcore_id;
+    uint16_t worker_idx = 0;
+    bool init_failed = false;
+
+    RTE_LCORE_FOREACH_WORKER(lcore_id) {
+      if (worker_idx >= app->args.num_workers) {
+        break;
+      }
+
+      app->workers[worker_idx] =
+          worker_new(worker_idx, lcore_id, app->flow_table, rule_engine,
+                     RING_SIZE, port_id);
+      if (app->workers[worker_idx] == NULL) {
+        (void)fprintf(stderr,
+                      "Error: Cannot create worker context for index %u\n",
+                      worker_idx);
+        init_failed = true;
+        break;
+      }
+      app->worker_rings[worker_idx] = app->workers[worker_idx]->rx_ring;
+      worker_idx++;
+    }
+
+    if (worker_idx < app->args.num_workers) {
+      if (init_failed) {
+        printf(
+            "Warning: Requested %u workers but only %u were initialized "
+            "successfully. Adjusting to %u workers.\n",
+            app->args.num_workers, worker_idx, worker_idx);
+      } else {
+        printf(
+            "Warning: Requested %u workers but only %u worker cores are "
+            "available. Adjusting to %u workers.\n",
+            app->args.num_workers, worker_idx, worker_idx);
+      }
+      app->args.num_workers = worker_idx;
+    }
+
+    if (app->args.num_workers == 0) {
+      (void)fprintf(stderr,
+                    "No worker cores available. Specify more cores using -l "
+                    "option.\n");
+      rte_free(app);
+      spi_rule_engine_free(rule_engine);
+      flow_table_free(flow_table);
+      rte_mempool_free(mbuf_pool);
+      rte_exit(EXIT_FAILURE, "Failed to init workers");
+    }
   }
 
-  unsigned int dispatcher_rcu_thread_id = num_workers_to_init;
+  unsigned int dispatcher_rcu_thread_id = app->args.num_workers;
   app->dispatcher =
-      dispatcher_new(app->flow_table, app->worker_rings, num_workers_to_init,
+      dispatcher_new(app->flow_table, app->worker_rings, app->args.num_workers,
                      app->port_id, socket_id, dispatcher_rcu_thread_id);
   if (app->dispatcher == NULL) {
-    app_free(app);
+    for (uint16_t i = 0; i < app->args.num_workers; i++) {
+      worker_free(app->workers[i]);
+    }
+    rte_free(app);
+    spi_rule_engine_free(rule_engine);
+    flow_table_free(flow_table);
+    rte_mempool_free(mbuf_pool);
     rte_exit(EXIT_FAILURE, "Failed to init dispatcher\n");
   }
 
   return app;
 }
 
-// ---------------------------------------------------------------------------
-// app_run — blocks for the full application lifetime
-// ---------------------------------------------------------------------------
-
 int app_run(app_t* app) {
   if (app == NULL) {
     return -EINVAL;
   }
 
-  uint16_t num_workers = app->dispatcher->num_workers;
-
-  for (uint16_t i = 0; i < num_workers; i++) {
+  for (uint16_t i = 0; i < app->args.num_workers; i++) {
     int ret = rte_eal_remote_launch(worker_process_loop, app->workers[i],
                                     app->workers[i]->lcore_id);
     if (ret < 0) {
@@ -274,51 +331,36 @@ int app_run(app_t* app) {
 
   aging_thread_stop();
 
-  worker_group_shutdown(app->workers, num_workers);
+  printf("\nShutting down workers...\n");
+  for (uint16_t i = 0; i < app->args.num_workers; i++) {
+    atomic_store_explicit(&app->workers[i]->should_stop, true,
+                          memory_order_relaxed);
+  }
   rte_eal_mp_wait_lcore();
 
   return 0;
 }
-
-// ---------------------------------------------------------------------------
-// app_free
-// ---------------------------------------------------------------------------
 
 void app_free(app_t* app) {
   if (app == NULL) {
     return;
   }
 
-  uint16_t num_workers =
-      (app->dispatcher != NULL) ? app->dispatcher->num_workers : 0;
-
   (void)rte_eth_dev_stop(app->port_id);
   (void)rte_eth_dev_close(app->port_id);
 
-  if (app->dispatcher != NULL) {
-    dispatcher_free(app->dispatcher);
-  }
+  dispatcher_free(app->dispatcher);
 
-  for (uint16_t i = 0; i < num_workers; i++) {
-    if (app->workers[i] != NULL) {
-      worker_free(app->workers[i]);
-    }
+  for (uint16_t i = 0; i < app->args.num_workers; i++) {
+    worker_free(app->workers[i]);
   }
+  flow_table_free(app->flow_table);
+  spi_rule_engine_free(app->rule_engine);
 
-  if (app->flow_table != NULL) {
-    flow_table_free(app->flow_table);
-  }
-
-  if (app->rule_engine != NULL) {
-    spi_rule_engine_free(app->rule_engine);
-  }
-
-  if (app->mbuf_pool != NULL) {
-    unsigned int avail = rte_mempool_avail_count(app->mbuf_pool);
-    printf("Mempool availability on exit: %u / %u (in-use: %u)\n", avail,
-           app->mbuf_pool->size, app->mbuf_pool->size - avail);
-    rte_mempool_free(app->mbuf_pool);
-  }
+  unsigned int avail = rte_mempool_avail_count(app->mbuf_pool);
+  printf("Mempool availability on exit: %u / %u (in-use: %u)\n", avail,
+         app->mbuf_pool->size, app->mbuf_pool->size - avail);
+  rte_mempool_free(app->mbuf_pool);
 
   printf("\n--- DPDK Heap Stats on Exit ---\n");
   rte_malloc_dump_stats(stdout, NULL);

@@ -247,7 +247,7 @@ int app_run(app_t* app) {
     printf("Worker %u launched on lcore %u\n", i, app->workers[i]->lcore_id);
   }
 
-  if (aging_thread_start(app->flow_table) != 0) {
+  if (aging_thread_start(app->flow_table, app->args.aging_chunks) != 0) {
     return -EFAULT;
   }
 

@@ -33,6 +33,8 @@ typedef struct {
   uint32_t pool_size;
   /** per-lcore mempool cache size */
   uint32_t cache_size;
+  /** Tuning scan chunks for aging thread */
+  uint32_t aging_chunks;
 } app_args_t;
 
 /**

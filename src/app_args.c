@@ -15,7 +15,7 @@ static void print_usage(const char* prgname) {
       "%s [EAL options] -- [-w <num>] [-t <sec>] [-r <path>] [-g "
       "<path>|--log-file <path>] [--headless|--no-tui] [-p <port_id>|--port "
       "<port_id>] [--ring-size <size>] [-c <capacity>|--capacity <capacity>] "
-      "[--pool-size <size>] [--cache-size <size>]\n"
+      "[--pool-size <size>] [--cache-size <size>] [--aging-chunks <num>]\n"
       "  -w <num>: Number of worker threads to spawn (default %d)\n"
       "  -t <sec>: Flow inactivity timeout in seconds (default %d)\n"
       "  -r <path>: Path to SPI rules configuration file (default %s)\n"
@@ -28,10 +28,12 @@ static void print_usage(const char* prgname) {
       "  -c <capacity>|--capacity <capacity>: Flow table capacity (power of 2, "
       "default %d)\n"
       "  --pool-size <size>: EAL packet buffer mempool size (default %d)\n"
-      "  --cache-size <size>: Per-lcore mempool cache size (default %d)\n",
+      "  --cache-size <size>: Per-lcore mempool cache size (default %d)\n"
+      "  --aging-chunks <num>: Tuning scan chunks for aging thread (default "
+      "%d)\n",
       prgname, DEFAULT_WORKERS, DEFAULT_TIMEOUT_SEC, DEFAULT_RULES_FILE,
       DEFAULT_LOG_FILE, DEFAULT_RING_SIZE, DEFAULT_FLOW_CAPACITY,
-      DEFAULT_POOL_SIZE, DEFAULT_CACHE_SIZE);
+      DEFAULT_POOL_SIZE, DEFAULT_CACHE_SIZE, DEFAULT_AGING_CHUNKS);
 }
 
 int app_parse_args(int argc, char** argv, app_args_t* out_args) {
@@ -49,8 +51,14 @@ int app_parse_args(int argc, char** argv, app_args_t* out_args) {
   out_args->flow_capacity = DEFAULT_FLOW_CAPACITY;
   out_args->pool_size = DEFAULT_POOL_SIZE;
   out_args->cache_size = DEFAULT_CACHE_SIZE;
+  out_args->aging_chunks = DEFAULT_AGING_CHUNKS;
 
-  enum { RING_SIZE_VAL = 1000, POOL_SIZE_VAL = 1001, CACHE_SIZE_VAL = 1002 };
+  enum {
+    RING_SIZE_VAL = 1000,
+    POOL_SIZE_VAL = 1001,
+    CACHE_SIZE_VAL = 1002,
+    AGING_CHUNKS_VAL = 1003
+  };
   static const struct option long_options[] = {
       {"workers", required_argument, 0, 'w'},
       {"timeout", required_argument, 0, 't'},
@@ -63,6 +71,7 @@ int app_parse_args(int argc, char** argv, app_args_t* out_args) {
       {"capacity", required_argument, 0, 'c'},
       {"pool-size", required_argument, 0, POOL_SIZE_VAL},
       {"cache-size", required_argument, 0, CACHE_SIZE_VAL},
+      {"aging-chunks", required_argument, 0, AGING_CHUNKS_VAL},
       {0, 0, 0, 0}};
 
   int opt;
@@ -190,6 +199,19 @@ int app_parse_args(int argc, char** argv, app_args_t* out_args) {
           return -1;
         }
         out_args->cache_size = (uint32_t)val;
+        break;
+      }
+      case AGING_CHUNKS_VAL: {
+        char* endptr;
+        long val = strtol(optarg, &endptr, decimal_base);
+        if (*endptr != '\0' || val < MIN_AGING_CHUNKS ||
+            val > MAX_AGING_CHUNKS) {
+          (void)fprintf(stderr,
+                        "Error: aging-chunks must be between %d and %d\n",
+                        MIN_AGING_CHUNKS, MAX_AGING_CHUNKS);
+          return -1;
+        }
+        out_args->aging_chunks = (uint32_t)val;
         break;
       }
       default:

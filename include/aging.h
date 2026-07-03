@@ -1,6 +1,8 @@
 #ifndef AGING_H
 #define AGING_H
 
+#include <stdint.h>
+
 #include "flow_table.h"
 
 /**
@@ -10,9 +12,10 @@
  * routine.
  *
  * @param table Reference to the shared flow table.
+ * @param num_chunks Tuning scan chunks for aging.
  * @return 0 on success, negative error code on failure.
  */
-int aging_thread_start(flow_table_t* table);
+int aging_thread_start(flow_table_t* table, uint32_t num_chunks);
 
 /**
  * @brief Signal the aging thread to stop and wait for it to join.

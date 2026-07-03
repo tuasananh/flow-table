@@ -22,6 +22,7 @@ static void test_parse_defaults(void) {
   assert(args.flow_capacity == DEFAULT_FLOW_CAPACITY);
   assert(args.pool_size == DEFAULT_POOL_SIZE);
   assert(args.cache_size == DEFAULT_CACHE_SIZE);
+  assert(args.aging_chunks == DEFAULT_AGING_CHUNKS);
   PASS();
 }
 
@@ -47,9 +48,11 @@ static void test_parse_valid(void) {
                   "500000",
                   "--cache-size",
                   "256",
+                  "--aging-chunks",
+                  "128",
                   NULL};
   // NOLINTNEXTLINE(readability-magic-numbers)
-  int ret = app_parse_args(20, argv, &args);
+  int ret = app_parse_args(22, argv, &args);
   assert(ret == 0);
   assert(args.num_workers == 8);
   assert(args.flow_timeout_seconds == 10);
@@ -62,6 +65,7 @@ static void test_parse_valid(void) {
   assert(args.flow_capacity == 262144);
   assert(args.pool_size == 500000);
   assert(args.cache_size == 256);
+  assert(args.aging_chunks == 128);
   PASS();
 }
 
@@ -160,6 +164,20 @@ static void test_parse_invalid_pool_cache(void) {
   PASS();
 }
 
+static void test_parse_invalid_aging_chunks(void) {
+  app_args_t args;
+  // Too small
+  char* argv1[] = {"flowtable", "--aging-chunks", "0", NULL};
+  int ret = app_parse_args(3, argv1, &args);
+  assert(ret < 0);
+
+  // Too large
+  char* argv2[] = {"flowtable", "--aging-chunks", "9999", NULL};
+  ret = app_parse_args(3, argv2, &args);
+  assert(ret < 0);
+  PASS();
+}
+
 int main(void) {
   printf("Running app_args tests...\n\n");
   test_parse_defaults();
@@ -171,6 +189,7 @@ int main(void) {
   test_parse_invalid_ring_size();
   test_parse_invalid_capacity();
   test_parse_invalid_pool_cache();
+  test_parse_invalid_aging_chunks();
   printf("\nAll app_args tests PASSED!\n");
   return 0;
 }

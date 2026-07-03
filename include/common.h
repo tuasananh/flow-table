@@ -42,6 +42,12 @@ enum {
   MIN_RING_SIZE = 1024,
   /** Minimum size of worker ring buffer */
   MAX_RING_SIZE = 1048576,
+  /** Minimum aging chunks */
+  MIN_AGING_CHUNKS = 1,
+  /** Maximum aging chunks */
+  MAX_AGING_CHUNKS = 1024,
+  /** Default aging chunks */
+  DEFAULT_AGING_CHUNKS = 64,
   /** Max SPI Rule name length */
   MAX_RULE_NAME_LENGTH = 64,
   /** Max rule file name length */

@@ -14,7 +14,8 @@ static void print_usage(const char* prgname) {
   printf(
       "%s [EAL options] -- [-w <num>] [-t <sec>] [-r <path>] [-g "
       "<path>|--log-file <path>] [--headless|--no-tui] [-p <port_id>|--port "
-      "<port_id>] [--ring-size <size>] [-c <capacity>|--capacity <capacity>]\n"
+      "<port_id>] [--ring-size <size>] [-c <capacity>|--capacity <capacity>] "
+      "[--pool-size <size>] [--cache-size <size>]\n"
       "  -w <num>: Number of worker threads to spawn (default %d)\n"
       "  -t <sec>: Flow inactivity timeout in seconds (default %d)\n"
       "  -r <path>: Path to SPI rules configuration file (default %s)\n"
@@ -25,9 +26,12 @@ static void print_usage(const char* prgname) {
       "  --ring-size <size>: Worker SPSC ring buffer size (power of 2, default "
       "%d)\n"
       "  -c <capacity>|--capacity <capacity>: Flow table capacity (power of 2, "
-      "default %d)\n",
+      "default %d)\n"
+      "  --pool-size <size>: EAL packet buffer mempool size (default %d)\n"
+      "  --cache-size <size>: Per-lcore mempool cache size (default %d)\n",
       prgname, DEFAULT_WORKERS, DEFAULT_TIMEOUT_SEC, DEFAULT_RULES_FILE,
-      DEFAULT_LOG_FILE, DEFAULT_RING_SIZE, DEFAULT_FLOW_CAPACITY);
+      DEFAULT_LOG_FILE, DEFAULT_RING_SIZE, DEFAULT_FLOW_CAPACITY,
+      DEFAULT_POOL_SIZE, DEFAULT_CACHE_SIZE);
 }
 
 int app_parse_args(int argc, char** argv, app_args_t* out_args) {
@@ -43,8 +47,10 @@ int app_parse_args(int argc, char** argv, app_args_t* out_args) {
   out_args->port_id = 0;
   out_args->ring_size = DEFAULT_RING_SIZE;
   out_args->flow_capacity = DEFAULT_FLOW_CAPACITY;
+  out_args->pool_size = DEFAULT_POOL_SIZE;
+  out_args->cache_size = DEFAULT_CACHE_SIZE;
 
-  enum { RING_SIZE_VAL = 1000 };
+  enum { RING_SIZE_VAL = 1000, POOL_SIZE_VAL = 1001, CACHE_SIZE_VAL = 1002 };
   static const struct option long_options[] = {
       {"workers", required_argument, 0, 'w'},
       {"timeout", required_argument, 0, 't'},
@@ -55,6 +61,8 @@ int app_parse_args(int argc, char** argv, app_args_t* out_args) {
       {"port", required_argument, 0, 'p'},
       {"ring-size", required_argument, 0, RING_SIZE_VAL},
       {"capacity", required_argument, 0, 'c'},
+      {"pool-size", required_argument, 0, POOL_SIZE_VAL},
+      {"cache-size", required_argument, 0, CACHE_SIZE_VAL},
       {0, 0, 0, 0}};
 
   int opt;
@@ -160,6 +168,28 @@ int app_parse_args(int argc, char** argv, app_args_t* out_args) {
           return -1;
         }
         out_args->ring_size = (uint32_t)val;
+        break;
+      }
+      case POOL_SIZE_VAL: {
+        char* endptr;
+        long val = strtol(optarg, &endptr, decimal_base);
+        if (*endptr != '\0' || val < MIN_POOL_SIZE || val > MAX_POOL_SIZE) {
+          (void)fprintf(stderr, "Error: pool-size must be between %d and %d\n",
+                        MIN_POOL_SIZE, MAX_POOL_SIZE);
+          return -1;
+        }
+        out_args->pool_size = (uint32_t)val;
+        break;
+      }
+      case CACHE_SIZE_VAL: {
+        char* endptr;
+        long val = strtol(optarg, &endptr, decimal_base);
+        if (*endptr != '\0' || val < 0 || val > MAX_CACHE_SIZE) {
+          (void)fprintf(stderr, "Error: cache-size must be between 0 and %d\n",
+                        MAX_CACHE_SIZE);
+          return -1;
+        }
+        out_args->cache_size = (uint32_t)val;
         break;
       }
       default:

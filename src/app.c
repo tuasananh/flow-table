@@ -69,13 +69,23 @@ app_t* app_create(int argc, char** argv,
 
   int socket_id = (int)rte_socket_id();
 
-  const uint32_t POOL_SIZE = 262144;
-  const uint32_t CACHE_SIZE = 128;
+  if (args.pool_size < args.cache_size * 2) {
+    (void)fprintf(
+        stderr,
+        "Error: pool-size (%u) must be at least 2x cache-size (%u * 2 = %u)\n",
+        args.pool_size, args.cache_size, args.cache_size * 2);
+    return NULL;
+  }
+
   struct rte_mempool* mbuf_pool =
-      rte_pktmbuf_pool_create("mbuf_pool", POOL_SIZE, CACHE_SIZE, 0,
+      rte_pktmbuf_pool_create("mbuf_pool", args.pool_size, args.cache_size, 0,
                               RTE_MBUF_DEFAULT_BUF_SIZE, socket_id);
   if (mbuf_pool == NULL) {
-    rte_exit(EXIT_FAILURE, "Failed to allocate mbuf pool\n");
+    (void)fprintf(
+        stderr,
+        "Error: Failed to allocate mbuf pool of size %u with cache %u\n",
+        args.pool_size, args.cache_size);
+    return NULL;
   }
 
   uint16_t port_id = args.port_id;

@@ -20,6 +20,16 @@ enum {
   MIN_FLOW_CAPACITY = 1024,
   /** Maximum capacity of the flow table */
   MAX_FLOW_CAPACITY = 16777216,
+  /** Minimum size of EAL packet buffer mempool */
+  MIN_POOL_SIZE = 1024,
+  /** Maximum size of EAL packet buffer mempool */
+  MAX_POOL_SIZE = 16777216,
+  /** Maximum per-lcore mempool cache size */
+  MAX_CACHE_SIZE = 512,
+  /** Default size of EAL packet buffer mempool */
+  DEFAULT_POOL_SIZE = 262144,
+  /** Default per-lcore mempool cache size */
+  DEFAULT_CACHE_SIZE = 128,
   /** Size of the RCU buffer used for safe lock-free memory freeing */
   RCU_RECLAIM_BUFFER_SIZE = (1 << 10),
   /** Per-lcore cache size for flow entry mempool allocations */

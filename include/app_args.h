@@ -29,6 +29,10 @@ typedef struct {
   uint32_t ring_size;
   /** Flow table capacity */
   uint32_t flow_capacity;
+  /** EAL packet buffer mempool size */
+  uint32_t pool_size;
+  /** per-lcore mempool cache size */
+  uint32_t cache_size;
 } app_args_t;
 
 /**

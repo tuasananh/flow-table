@@ -20,6 +20,8 @@ static void test_parse_defaults(void) {
   assert(args.port_id == 0);
   assert(args.ring_size == DEFAULT_RING_SIZE);
   assert(args.flow_capacity == DEFAULT_FLOW_CAPACITY);
+  assert(args.pool_size == DEFAULT_POOL_SIZE);
+  assert(args.cache_size == DEFAULT_CACHE_SIZE);
   PASS();
 }
 
@@ -41,9 +43,13 @@ static void test_parse_valid(void) {
                   "8192",
                   "-c",
                   "262144",
+                  "--pool-size",
+                  "500000",
+                  "--cache-size",
+                  "256",
                   NULL};
   // NOLINTNEXTLINE(readability-magic-numbers)
-  int ret = app_parse_args(16, argv, &args);
+  int ret = app_parse_args(20, argv, &args);
   assert(ret == 0);
   assert(args.num_workers == 8);
   assert(args.flow_timeout_seconds == 10);
@@ -54,6 +60,8 @@ static void test_parse_valid(void) {
   assert(args.port_id == 2);
   assert(args.ring_size == 8192);
   assert(args.flow_capacity == 262144);
+  assert(args.pool_size == 500000);
+  assert(args.cache_size == 256);
   PASS();
 }
 
@@ -133,6 +141,25 @@ static void test_parse_invalid_capacity(void) {
   PASS();
 }
 
+static void test_parse_invalid_pool_cache(void) {
+  app_args_t args;
+  // Pool size too small
+  char* argv1[] = {"flowtable", "--pool-size", "500", NULL};
+  int ret = app_parse_args(3, argv1, &args);
+  assert(ret < 0);
+
+  // Pool size too large
+  char* argv2[] = {"flowtable", "--pool-size", "33554432", NULL};
+  ret = app_parse_args(3, argv2, &args);
+  assert(ret < 0);
+
+  // Cache size too large
+  char* argv3[] = {"flowtable", "--cache-size", "999", NULL};
+  ret = app_parse_args(3, argv3, &args);
+  assert(ret < 0);
+  PASS();
+}
+
 int main(void) {
   printf("Running app_args tests...\n\n");
   test_parse_defaults();
@@ -143,6 +170,7 @@ int main(void) {
   test_parse_invalid_port();
   test_parse_invalid_ring_size();
   test_parse_invalid_capacity();
+  test_parse_invalid_pool_cache();
   printf("\nAll app_args tests PASSED!\n");
   return 0;
 }

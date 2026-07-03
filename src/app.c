@@ -92,7 +92,7 @@ app_t* app_create(int argc, char** argv,
   }
 
   flow_table_t* flow_table =
-      flow_table_new(socket_id, args.flow_timeout_seconds);
+      flow_table_new(args.flow_capacity, socket_id, args.flow_timeout_seconds);
   if (flow_table == NULL) {
     (void)fprintf(stderr, "Error: Failed to init flow table\n");
     goto err_port;
@@ -452,32 +452,4 @@ const char* app_get_log_filepath(const app_t* app) {
     return NULL;
   }
   return app->args.log_filepath;
-}
-
-bool app_is_log_to_file(const app_t* app) {
-  if (app == NULL) {
-    return false;
-  }
-  return app->args.log_to_file;
-}
-
-bool app_is_headless(const app_t* app) {
-  if (app == NULL) {
-    return false;
-  }
-  return app->args.headless;
-}
-
-uint16_t app_get_port_id(const app_t* app) {
-  if (app == NULL) {
-    return 0;
-  }
-  return app->args.port_id;
-}
-
-uint32_t app_get_ring_size(const app_t* app) {
-  if (app == NULL) {
-    return 0;
-  }
-  return app->args.ring_size;
 }

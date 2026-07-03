@@ -125,6 +125,8 @@ typedef struct flow_table {
 
   /** Write lock to synchronize concurrent additions and deletions */
   rte_spinlock_t write_lock;
+  /** Sizing capacity of the hash table */
+  uint32_t capacity;
 } flow_table_t;
 
 /**
@@ -134,13 +136,15 @@ typedef struct flow_table {
  * Sets up the underlying hash index and mempools needed for storing flow
  * records on a specific NUMA socket for memory-affinity optimization.
  *
+ * @param capacity Sizing capacity (number of active flow entries).
  * @param socket_id The target NUMA socket ID where memory should be allocated.
  *                  Use SOCKET_ID_ANY (-1) to allocate on any available socket.
  * @param flow_timeout_seconds The timeout for aged flow deletion in seconds.
  * @return Pointer to the newly allocated flow table instance.
  * @return NULL if allocation fails due to memory exhaustion.
  */
-flow_table_t* flow_table_new(int socket_id, uint64_t flow_timeout_seconds);
+flow_table_t* flow_table_new(uint32_t capacity, int socket_id,
+                             uint64_t flow_timeout_seconds);
 
 /**
  * @brief Safely destroy and release a Flow Table instance and all its contents.

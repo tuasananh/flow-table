@@ -206,7 +206,8 @@ static void test_extract_tcp_with_options(struct rte_mempool* pool) {
 }
 
 static void test_flow_table_lifecycle(void) {
-  flow_table_t* table = flow_table_new(SOCKET_ID_ANY, DEFAULT_TIMEOUT_SEC);
+  flow_table_t* table =
+      flow_table_new(DEFAULT_FLOW_CAPACITY, SOCKET_ID_ANY, DEFAULT_TIMEOUT_SEC);
   assert(table != NULL);
 
   flow_table_stats_t stats;
@@ -247,7 +248,8 @@ static void test_flow_table_lifecycle(void) {
 }
 
 static void test_flow_table_rcu_reclaim(void) {
-  flow_table_t* table = flow_table_new(SOCKET_ID_ANY, DEFAULT_TIMEOUT_SEC);
+  flow_table_t* table =
+      flow_table_new(DEFAULT_FLOW_CAPACITY, SOCKET_ID_ANY, DEFAULT_TIMEOUT_SEC);
   assert(table != NULL);
 
   // Register threads 0 and 1
@@ -279,7 +281,7 @@ static void test_flow_table_rcu_reclaim(void) {
 
   // Run aging. This will delete the key from the hash table and queue to RCU.
   uint32_t next_idx = 0;
-  assert(flow_table_aging_cleanup_chunk(table, &next_idx, FLOW_TABLE_SIZE) ==
+  assert(flow_table_aging_cleanup_chunk(table, &next_idx, table->capacity) ==
          0);
 
   // Verification: lookup should fail now
@@ -295,7 +297,7 @@ static void test_flow_table_rcu_reclaim(void) {
   // Thread 0 reports quiescent state
   flow_table_quiescent_state(table, 0);
   next_idx = 0;
-  assert(flow_table_aging_cleanup_chunk(table, &next_idx, FLOW_TABLE_SIZE) ==
+  assert(flow_table_aging_cleanup_chunk(table, &next_idx, table->capacity) ==
          0);
   // Still not reclaimed because thread 1 has not reported quiescent state
   assert(rte_mempool_avail_count(table->flow_entry_pool) == after_add_avail);
@@ -303,7 +305,7 @@ static void test_flow_table_rcu_reclaim(void) {
   // Thread 1 reports quiescent state
   flow_table_quiescent_state(table, 1);
   next_idx = 0;
-  assert(flow_table_aging_cleanup_chunk(table, &next_idx, FLOW_TABLE_SIZE) ==
+  assert(flow_table_aging_cleanup_chunk(table, &next_idx, table->capacity) ==
          0);
 
   // Now it must be reclaimed! Avail count should go back to init_avail.
@@ -318,7 +320,8 @@ static void test_flow_table_rcu_reclaim(void) {
 }
 
 static void test_flow_table_lookup_bulk(void) {
-  flow_table_t* table = flow_table_new(SOCKET_ID_ANY, DEFAULT_TIMEOUT_SEC);
+  flow_table_t* table =
+      flow_table_new(DEFAULT_FLOW_CAPACITY, SOCKET_ID_ANY, DEFAULT_TIMEOUT_SEC);
   assert(table != NULL);
 
   // Register worker thread 0

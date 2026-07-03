@@ -20,7 +20,8 @@
 #include "test_common.h"
 
 static void test_dispatcher_flow_affinity(struct rte_mempool* pool) {
-  flow_table_t* table = flow_table_new(SOCKET_ID_ANY, DEFAULT_TIMEOUT_SEC);
+  flow_table_t* table =
+      flow_table_new(DEFAULT_FLOW_CAPACITY, SOCKET_ID_ANY, DEFAULT_TIMEOUT_SEC);
   assert(table != NULL);
 
   // Register worker thread 0
@@ -103,7 +104,8 @@ static void test_dispatcher_flow_affinity(struct rte_mempool* pool) {
 }
 
 static void test_dispatcher_ring_full(struct rte_mempool* pool) {
-  flow_table_t* table = flow_table_new(SOCKET_ID_ANY, DEFAULT_TIMEOUT_SEC);
+  flow_table_t* table =
+      flow_table_new(DEFAULT_FLOW_CAPACITY, SOCKET_ID_ANY, DEFAULT_TIMEOUT_SEC);
   assert(table != NULL);
 
   assert(flow_table_register_thread(table, 0) == 0);

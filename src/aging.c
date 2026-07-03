@@ -5,7 +5,6 @@
 #include <stdint.h>
 #include <time.h>
 
-#include "common.h"
 #include "flow_table.h"
 
 static pthread_t aging_thread_id;
@@ -27,7 +26,7 @@ static void* aging_thread_func(void* arg) {
   const long sleep_nanoseconds = one_second_as_nanoseconds / NUM_CHUNKS;
   struct timespec ts = {.tv_sec = 0, .tv_nsec = sleep_nanoseconds};  // 62.5 ms
   uint32_t next_index = 0;
-  const uint32_t chunk_size = FLOW_TABLE_SIZE / NUM_CHUNKS;
+  const uint32_t chunk_size = table->capacity / NUM_CHUNKS;
 
   while (!atomic_load_explicit(&stop_aging, memory_order_relaxed)) {
     (void)nanosleep(&ts, NULL);

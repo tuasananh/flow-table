@@ -14,12 +14,14 @@ enum {
   DEFAULT_WORKERS = 4,
   /** Default flow inactivity timeout in seconds */
   DEFAULT_TIMEOUT_SEC = 5,
-  /** Maximum capacity of the flow table (number of active flow entries) */
-  FLOW_TABLE_SIZE = (1 << 20),
+  /** Default capacity of the flow table */
+  DEFAULT_FLOW_CAPACITY = (1 << 20),
+  /** Minimum capacity of the flow table */
+  MIN_FLOW_CAPACITY = 1024,
+  /** Maximum capacity of the flow table */
+  MAX_FLOW_CAPACITY = 16777216,
   /** Size of the RCU buffer used for safe lock-free memory freeing */
   RCU_RECLAIM_BUFFER_SIZE = (1 << 10),
-  /** Total size of the flow entry mempool */
-  MEMPOOL_SIZE = (FLOW_TABLE_SIZE + RCU_RECLAIM_BUFFER_SIZE),
   /** Per-lcore cache size for flow entry mempool allocations */
   MEMPOOL_CACHE_SIZE = 64,
   /** Number of packets processed in a single RX/TX burst */

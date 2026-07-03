@@ -27,6 +27,8 @@ typedef struct {
   uint16_t port_id;
   /** Worker SPSC ring buffer size */
   uint32_t ring_size;
+  /** Flow table capacity */
+  uint32_t flow_capacity;
 } app_args_t;
 
 /**

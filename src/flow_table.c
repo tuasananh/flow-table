@@ -63,7 +63,8 @@ static void free_flow_entry_cb(void* p, void* key_data) {
   rte_mempool_put(pool, entry);
 }
 
-flow_table_t* flow_table_new(int socket_id, uint64_t flow_timeout_seconds) {
+flow_table_t* flow_table_new(uint32_t capacity, int socket_id,
+                             uint64_t flow_timeout_seconds) {
   flow_table_t* table = rte_zmalloc_socket("flow_table", sizeof(*table),
                                            RTE_CACHE_LINE_SIZE, socket_id);
 
@@ -82,7 +83,7 @@ flow_table_t* flow_table_new(int socket_id, uint64_t flow_timeout_seconds) {
 
   struct rte_hash_parameters hash_params = {
       .name = hash_name,
-      .entries = FLOW_TABLE_SIZE,
+      .entries = capacity,
       .key_len = sizeof(flow_key_t),
       .hash_func = rte_hash_crc,  // Fast CRC hash
       .hash_func_init_val = 0,
@@ -97,9 +98,10 @@ flow_table_t* flow_table_new(int socket_id, uint64_t flow_timeout_seconds) {
   }
 
   // Create flow entry mempool
+  uint32_t mempool_size = capacity + RCU_RECLAIM_BUFFER_SIZE;
   table->flow_entry_pool =
       rte_mempool_create(pool_name,
-                         MEMPOOL_SIZE,          // Pool size
+                         mempool_size,          // Pool size
                          sizeof(flow_entry_t),  // Size of each element
                          MEMPOOL_CACHE_SIZE,
                          0,                       // We have no private data
@@ -137,7 +139,7 @@ flow_table_t* flow_table_new(int socket_id, uint64_t flow_timeout_seconds) {
   struct rte_hash_rcu_config rcu_config = {
       .v = table->rcu_qsbr,
       .mode = RTE_HASH_QSBR_MODE_DQ,
-      .dq_size = FLOW_TABLE_SIZE,
+      .dq_size = capacity,
       .key_data_ptr = table->flow_entry_pool,
       .free_key_data_func = free_flow_entry_cb};
 
@@ -150,6 +152,7 @@ flow_table_t* flow_table_new(int socket_id, uint64_t flow_timeout_seconds) {
   }
 
   table->timeout_cycles = flow_timeout_seconds * rte_get_tsc_hz();
+  table->capacity = capacity;
 
   atomic_init(&table->active_flows, 0);
   atomic_init(&table->created_flows, 0);

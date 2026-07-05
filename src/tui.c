@@ -288,7 +288,7 @@ static void draw_config_section(int max_x, const app_t* app) {
     mvprintw(TUI_ROW_CONFIG_VALS2, TUI_COL_CONFIG_DATA_OFFSET,
              "rules=%.60s  log=%.60s",
              args->rules_filepath[0] ? args->rules_filepath : "(none)",
-             (int)args->log_to_file ? args->log_filepath : "(stderr)");
+             args->log_filepath);
   }
 }
 

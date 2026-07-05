@@ -73,9 +73,17 @@ static const int TUI_ROW_CONFIG_VALS2 = 8;
 static const int TUI_ROW_CONFIG_HLINE2 = 9;
 
 static const int TUI_ROW_WORKERS_TITLE = 10;
-static const int TUI_ROW_WORKERS_HEADER = 11;
-static const int TUI_ROW_WORKERS_DATA_START = 12;
-static const int TUI_WORKERS_Y_PADDING = 21;
+
+static const int TUI_COL_WORKERS_TITLE_MARGIN = 4;
+static const int TUI_COL_WORKERS_DATA_MARGIN = 2;
+
+static const int TUI_WORKER_ID_WIDTH = 4;
+static const int TUI_WORKER_LCORE_WIDTH = 6;
+static const int TUI_WORKER_PPS_WIDTH = 18;
+static const int TUI_WORKER_COL_WIDTH = 18;
+
+static const int TUI_ROW_BOTTOM_MARGIN = 2;
+static const int TUI_ROW_PROTOCOL_MIN_SPACE = 4;
 
 static const int TUI_RULES_COLS = 3;
 static const int TUI_RULES_MARGIN = 8;
@@ -243,14 +251,15 @@ static int draw_workers_table(int max_y, const app_telemetry_t* telemetry,
   int y = TUI_ROW_WORKERS_TITLE;
 
   // Table 1: Stats
-  mvprintw(y++, 4, "=== WORKER CORES STATS ===");
+  mvprintw(y++, TUI_COL_WORKERS_TITLE_MARGIN, "=== WORKER CORES STATS ===");
   attron(A_UNDERLINE | A_BOLD);
-  mvprintw(y++, 2,
+  mvprintw(y++, TUI_COL_WORKERS_DATA_MARGIN,
            "ID   lcore  PPS                Rx Pkts            Tx Pkts          "
            "  RuleDrop           TxqDrop            RingDrop");
   attroff(A_UNDERLINE | A_BOLD);
 
-  for (uint16_t i = 0; i < telemetry->num_workers && y < max_y - 2; i++) {
+  for (uint16_t i = 0;
+       i < telemetry->num_workers && y < max_y - TUI_ROW_BOTTOM_MARGIN; i++) {
     const worker_stats_t* w_stats = &telemetry->workers[i].stats;
 
     double w_pps = worker_throughput[i].current_pps;
@@ -263,54 +272,64 @@ static int draw_workers_table(int max_y, const app_telemetry_t* telemetry,
       (void)snprintf(pps_str, sizeof(pps_str), "%.1f", w_pps);
     }
 
-    mvprintw(y++, 2, "%-4d %-6u %-18s %-18lu %-18lu ",
-             telemetry->workers[i].worker_id, telemetry->workers[i].lcore_id,
-             pps_str, w_stats->received_packets, w_stats->forwarded_packets);
+    mvprintw(y++, TUI_COL_WORKERS_DATA_MARGIN, "%-*d %-*u %-*s %-*lu %-*lu ",
+             TUI_WORKER_ID_WIDTH, telemetry->workers[i].worker_id,
+             TUI_WORKER_LCORE_WIDTH, telemetry->workers[i].lcore_id,
+             TUI_WORKER_PPS_WIDTH, pps_str, TUI_WORKER_COL_WIDTH,
+             w_stats->received_packets, TUI_WORKER_COL_WIDTH,
+             w_stats->forwarded_packets);
 
     if (w_stats->rule_dropped_packets > 0) {
       attron(COLOR_PAIR(TUI_COLOR_DROPS));
-      printw("%-18lu ", w_stats->rule_dropped_packets);
+      printw("%-*lu ", TUI_WORKER_COL_WIDTH, w_stats->rule_dropped_packets);
       attroff(COLOR_PAIR(TUI_COLOR_DROPS));
     } else {
-      printw("0                  ");
+      printw("%-*s ", TUI_WORKER_COL_WIDTH, "0");
     }
 
     if (w_stats->tx_queue_dropped_packets > 0) {
       attron(COLOR_PAIR(TUI_COLOR_DROPS));
-      printw("%-18lu ", w_stats->tx_queue_dropped_packets);
+      printw("%-*lu ", TUI_WORKER_COL_WIDTH, w_stats->tx_queue_dropped_packets);
       attroff(COLOR_PAIR(TUI_COLOR_DROPS));
     } else {
-      printw("0                  ");
+      printw("%-*s ", TUI_WORKER_COL_WIDTH, "0");
     }
 
     if (telemetry->workers[i].ring_dropped_packets > 0) {
       attron(COLOR_PAIR(TUI_COLOR_DROPS));
-      printw("%-18lu", telemetry->workers[i].ring_dropped_packets);
+      printw("%-*lu", TUI_WORKER_COL_WIDTH,
+             telemetry->workers[i].ring_dropped_packets);
       attroff(COLOR_PAIR(TUI_COLOR_DROPS));
     } else {
-      printw("0                 ");
+      printw("%-*s", TUI_WORKER_COL_WIDTH, "0");
     }
   }
 
-  if (y < max_y - 4) {
+  if (y < max_y - TUI_ROW_PROTOCOL_MIN_SPACE) {
     y++;
   }
 
   // Table 2: Protocols
-  if (y < max_y - 2) {
-    mvprintw(y++, 4, "=== WORKER TRAFFIC PROTOCOLS ===");
+  if (y < max_y - TUI_ROW_BOTTOM_MARGIN) {
+    mvprintw(y++, TUI_COL_WORKERS_TITLE_MARGIN,
+             "=== WORKER TRAFFIC PROTOCOLS ===");
     attron(A_UNDERLINE | A_BOLD);
-    mvprintw(y++, 2,
+    mvprintw(y++, TUI_COL_WORKERS_DATA_MARGIN,
              "ID   HTTP               HTTPS              DNS                "
              "TCP                UDP                OTHER");
     attroff(A_UNDERLINE | A_BOLD);
 
-    for (uint16_t i = 0; i < telemetry->num_workers && y < max_y - 2; i++) {
+    for (uint16_t i = 0;
+         i < telemetry->num_workers && y < max_y - TUI_ROW_BOTTOM_MARGIN; i++) {
       const worker_stats_t* w_stats = &telemetry->workers[i].stats;
-      mvprintw(y++, 2, "%-4d %-18lu %-18lu %-18lu %-18lu %-18lu %-18lu",
-               telemetry->workers[i].worker_id, w_stats->traffic[TRAFFIC_HTTP],
-               w_stats->traffic[TRAFFIC_HTTPS], w_stats->traffic[TRAFFIC_DNS],
-               w_stats->traffic[TRAFFIC_TCP], w_stats->traffic[TRAFFIC_UDP],
+      mvprintw(y++, TUI_COL_WORKERS_DATA_MARGIN,
+               "%-*d %-*lu %-*lu %-*lu %-*lu %-*lu %-*lu", TUI_WORKER_ID_WIDTH,
+               telemetry->workers[i].worker_id, TUI_WORKER_COL_WIDTH,
+               w_stats->traffic[TRAFFIC_HTTP], TUI_WORKER_COL_WIDTH,
+               w_stats->traffic[TRAFFIC_HTTPS], TUI_WORKER_COL_WIDTH,
+               w_stats->traffic[TRAFFIC_DNS], TUI_WORKER_COL_WIDTH,
+               w_stats->traffic[TRAFFIC_TCP], TUI_WORKER_COL_WIDTH,
+               w_stats->traffic[TRAFFIC_UDP], TUI_WORKER_COL_WIDTH,
                w_stats->traffic[TRAFFIC_OTHER]);
     }
   }

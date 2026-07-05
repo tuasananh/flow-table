@@ -155,7 +155,7 @@ static void draw_header(int max_x, long uptime) {
 
   attron(COLOR_PAIR(TUI_COLOR_TITLE) | A_BOLD);
   mvhline(0, 0, ' ', max_x);
-  mvprintw(0, 2, "FlowTable REAL-TIME DATA PLANE MONITOR");
+  mvprintw(0, 2, "Flow Table Management");
   mvprintw(0, max_x - TUI_UPTIME_OFFSET, "Uptime: %02ld:%02ld:%02ld", hrs, mins,
            secs);
   attroff(COLOR_PAIR(TUI_COLOR_TITLE) | A_BOLD);
@@ -383,13 +383,13 @@ static void draw_dashboard(tui_t* tui) {
 
   update_throughput(tui, &telemetry);
 
-  // 1. Header (Blue Bar)
-  draw_header(max_x, uptime);
-
-  // 2. Metrics Summary Box (Border)
+  // 1. Metrics Summary Box (Border)
   attron(COLOR_PAIR(TUI_COLOR_BORDERS));
   box(stdscr, 0, 0);
   attroff(COLOR_PAIR(TUI_COLOR_BORDERS));
+
+  // 2. Header (Blue Bar)
+  draw_header(max_x, uptime);
 
   // Draw stats inside the box
   draw_system_stats(&tui->throughput, telemetry.total_bytes);
@@ -466,7 +466,7 @@ static void* tui_thread_func(void* arg) {
   init_pair(TUI_COLOR_DROPS, COLOR_RED, COLOR_BLACK);     // Dropped packets
   init_pair(TUI_COLOR_BORDERS, COLOR_CYAN, COLOR_BLACK);  // Borders
   init_pair(TUI_COLOR_HITS, COLOR_YELLOW, COLOR_BLACK);   // Hit counters
-  init_pair(TUI_COLOR_FOOTER, COLOR_BLACK, COLOR_CYAN);   // Footer
+  init_pair(TUI_COLOR_FOOTER, COLOR_WHITE, COLOR_BLUE);   // Footer
 
   int loops = 0;
   while (!atomic_load_explicit(&tui->stop_flag, memory_order_relaxed)) {

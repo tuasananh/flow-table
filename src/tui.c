@@ -85,7 +85,8 @@ static const int TUI_WORKER_COL_WIDTH = 18;
 static const int TUI_ROW_BOTTOM_MARGIN = 2;
 static const int TUI_ROW_PROTOCOL_MIN_SPACE = 4;
 
-static const int TUI_RULES_COLS = 3;
+static const int TUI_RULES_COLS = 2;
+static const int TUI_RULE_NAME_MAX_LEN = 36;
 static const int TUI_RULES_MARGIN = 8;
 static const int TUI_RULES_X_OFFSET = 4;
 static const int TUI_RULES_MIN_Y_PADDING = 4;
@@ -171,7 +172,9 @@ static void draw_header(int max_x, long uptime) {
 
 static void draw_system_stats(const tui_throughput_t* throughput,
                               uint64_t total_bytes) {
-  mvprintw(TUI_ROW_STATS_TITLE, TUI_COL_SYSTEM, "=== SYSTEM ===");
+  attron(COLOR_PAIR(TUI_COLOR_BORDERS) | A_BOLD);
+  mvprintw(TUI_ROW_STATS_TITLE, TUI_COL_SYSTEM, "[ SYSTEM ]");
+  attroff(COLOR_PAIR(TUI_COLOR_BORDERS) | A_BOLD);
   mvprintw(TUI_ROW_STATS_L1, TUI_COL_SYSTEM, "Rate: ");
   attron(COLOR_PAIR(TUI_COLOR_ACTIVE) | A_BOLD);
   double pps = throughput->current_pps;
@@ -198,7 +201,9 @@ static void draw_system_stats(const tui_throughput_t* throughput,
 }
 
 static void draw_dispatcher_stats(const app_telemetry_t* telemetry) {
-  mvprintw(TUI_ROW_STATS_TITLE, TUI_COL_DISPATCHER, "=== DISPATCHER ===");
+  attron(COLOR_PAIR(TUI_COLOR_BORDERS) | A_BOLD);
+  mvprintw(TUI_ROW_STATS_TITLE, TUI_COL_DISPATCHER, "[ DISPATCHER ]");
+  attroff(COLOR_PAIR(TUI_COLOR_BORDERS) | A_BOLD);
   mvprintw(TUI_ROW_STATS_L1, TUI_COL_DISPATCHER, "RX:   %-10lu",
            telemetry->dispatcher_received_packets);
   mvprintw(TUI_ROW_STATS_L2, TUI_COL_DISPATCHER, "TX:   %-10lu",
@@ -215,7 +220,9 @@ static void draw_dispatcher_stats(const app_telemetry_t* telemetry) {
 
 static void draw_flow_table_stats(const app_telemetry_t* telemetry) {
   if (telemetry->flow_table_stats_valid) {
-    mvprintw(TUI_ROW_STATS_TITLE, TUI_COL_FLOW_TABLE, "=== FLOW TABLE ===");
+    attron(COLOR_PAIR(TUI_COLOR_BORDERS) | A_BOLD);
+    mvprintw(TUI_ROW_STATS_TITLE, TUI_COL_FLOW_TABLE, "[ FLOW TABLE ]");
+    attroff(COLOR_PAIR(TUI_COLOR_BORDERS) | A_BOLD);
     mvprintw(TUI_ROW_STATS_L1, TUI_COL_FLOW_TABLE, "Active:  %-9lu",
              telemetry->flow_table_stats.active_flows);
     mvprintw(TUI_ROW_STATS_L2, TUI_COL_FLOW_TABLE, "Created: %-9lu",
@@ -251,7 +258,9 @@ static int draw_workers_table(int max_y, const app_telemetry_t* telemetry,
   int y = TUI_ROW_WORKERS_TITLE;
 
   // Table 1: Stats
-  mvprintw(y++, TUI_COL_WORKERS_TITLE_MARGIN, "=== WORKER CORES STATS ===");
+  attron(COLOR_PAIR(TUI_COLOR_BORDERS) | A_BOLD);
+  mvprintw(y++, TUI_COL_WORKERS_TITLE_MARGIN, "[ WORKER CORES STATS ]");
+  attroff(COLOR_PAIR(TUI_COLOR_BORDERS) | A_BOLD);
   attron(A_UNDERLINE | A_BOLD);
   mvprintw(y++, TUI_COL_WORKERS_DATA_MARGIN,
            "ID   lcore  PPS                Rx Pkts            Tx Pkts          "
@@ -311,8 +320,9 @@ static int draw_workers_table(int max_y, const app_telemetry_t* telemetry,
 
   // Table 2: Protocols
   if (y < max_y - TUI_ROW_BOTTOM_MARGIN) {
-    mvprintw(y++, TUI_COL_WORKERS_TITLE_MARGIN,
-             "=== WORKER TRAFFIC PROTOCOLS ===");
+    attron(COLOR_PAIR(TUI_COLOR_BORDERS) | A_BOLD);
+    mvprintw(y++, TUI_COL_WORKERS_TITLE_MARGIN, "[ WORKER TRAFFIC PROTOCOLS ]");
+    attroff(COLOR_PAIR(TUI_COLOR_BORDERS) | A_BOLD);
     attron(A_UNDERLINE | A_BOLD);
     mvprintw(y++, TUI_COL_WORKERS_DATA_MARGIN,
              "ID   HTTP               HTTPS              DNS                "
@@ -341,7 +351,9 @@ static void draw_spi_rules(int max_y, int max_x, int start_y,
                            const app_telemetry_t* telemetry) {
   if (start_y < max_y - TUI_RULES_MIN_Y_PADDING) {
     mvhline(start_y, 1, ACS_HLINE, max_x - 2);
-    mvprintw(start_y + 1, 4, "=== SPI FILTERING RULES ===");
+    attron(COLOR_PAIR(TUI_COLOR_BORDERS) | A_BOLD);
+    mvprintw(start_y + 1, 4, "[ SPI FILTERING RULES ]");
+    attroff(COLOR_PAIR(TUI_COLOR_BORDERS) | A_BOLD);
 
     spi_rule_engine_t* engine = telemetry->rule_engine;
     if (engine != NULL) {
@@ -358,7 +370,18 @@ static void draw_spi_rules(int max_y, int max_x, int start_y,
               atomic_load_explicit(&r->hit_count, memory_order_relaxed);
           int rx = TUI_RULES_X_OFFSET + ((int)(i % rule_cols) * rule_width);
           int ry = start_y + 2 + (int)(i / rule_cols);
-          mvprintw(ry, rx, "%-12.12s: ", r->name);
+
+          char name_buf[TUI_RULE_NAME_MAX_LEN + 1];
+          if (strlen(r->name) > (size_t)TUI_RULE_NAME_MAX_LEN) {
+            int visible_len = TUI_RULE_NAME_MAX_LEN - 3;
+            (void)snprintf(name_buf, sizeof(name_buf), "%.*s...", visible_len,
+                           r->name);
+          } else {
+            (void)snprintf(name_buf, sizeof(name_buf), "%-*s",
+                           TUI_RULE_NAME_MAX_LEN, r->name);
+          }
+
+          mvprintw(ry, rx, "%s: ", name_buf);
           attron(COLOR_PAIR(TUI_COLOR_HITS) | A_BOLD);
           printw("%-8lu", hits);
           attroff(COLOR_PAIR(TUI_COLOR_HITS) | A_BOLD);

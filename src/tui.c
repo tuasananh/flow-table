@@ -238,23 +238,23 @@ static void draw_config_section(int max_x, const app_t* app) {
   }
 }
 
-static void draw_workers_table(int max_y, const app_telemetry_t* telemetry,
-                               const tui_throughput_t* worker_throughput) {
-  mvprintw(TUI_ROW_WORKERS_TITLE, 4, "=== WORKER CORES METRICS ===");
+static int draw_workers_table(int max_y, const app_telemetry_t* telemetry,
+                              const tui_throughput_t* worker_throughput) {
+  int y = TUI_ROW_WORKERS_TITLE;
+
+  // Table 1: Stats
+  mvprintw(y++, 4, "=== WORKER CORES STATS ===");
   attron(A_UNDERLINE | A_BOLD);
-  mvprintw(TUI_ROW_WORKERS_HEADER, 2,
-           "ID  lcore  PPS        Rx Pkts    Tx Pkts    RuleDrop   TxqDrop    "
-           "RingDrop   HTTP       "
-           "HTTPS      DNS        TCP        UDP        OTHER");
+  mvprintw(y++, 2,
+           "ID   lcore  PPS                Rx Pkts            Tx Pkts          "
+           "  RuleDrop           TxqDrop            RingDrop");
   attroff(A_UNDERLINE | A_BOLD);
 
-  for (uint16_t i = 0; i < telemetry->num_workers &&
-                       i < (uint16_t)(max_y - TUI_WORKERS_Y_PADDING);
-       i++) {
+  for (uint16_t i = 0; i < telemetry->num_workers && y < max_y - 2; i++) {
     const worker_stats_t* w_stats = &telemetry->workers[i].stats;
 
     double w_pps = worker_throughput[i].current_pps;
-    char pps_str[16];
+    char pps_str[24];
     if (w_pps >= 1000000.0) {
       (void)snprintf(pps_str, sizeof(pps_str), "%.2fM", w_pps / 1000000.0);
     } else if (w_pps >= 1000.0) {
@@ -263,40 +263,59 @@ static void draw_workers_table(int max_y, const app_telemetry_t* telemetry,
       (void)snprintf(pps_str, sizeof(pps_str), "%.1f", w_pps);
     }
 
-    mvprintw(TUI_ROW_WORKERS_DATA_START + i, 2,
-             "%-3d %-6u %-10s %-10lu %-10lu ", telemetry->workers[i].worker_id,
-             telemetry->workers[i].lcore_id, pps_str, w_stats->received_packets,
-             w_stats->forwarded_packets);
+    mvprintw(y++, 2, "%-4d %-6u %-18s %-18lu %-18lu ",
+             telemetry->workers[i].worker_id, telemetry->workers[i].lcore_id,
+             pps_str, w_stats->received_packets, w_stats->forwarded_packets);
 
     if (w_stats->rule_dropped_packets > 0) {
       attron(COLOR_PAIR(TUI_COLOR_DROPS));
-      printw("%-10lu ", w_stats->rule_dropped_packets);
+      printw("%-18lu ", w_stats->rule_dropped_packets);
       attroff(COLOR_PAIR(TUI_COLOR_DROPS));
     } else {
-      printw("0          ");
+      printw("0                  ");
     }
 
     if (w_stats->tx_queue_dropped_packets > 0) {
       attron(COLOR_PAIR(TUI_COLOR_DROPS));
-      printw("%-10lu ", w_stats->tx_queue_dropped_packets);
+      printw("%-18lu ", w_stats->tx_queue_dropped_packets);
       attroff(COLOR_PAIR(TUI_COLOR_DROPS));
     } else {
-      printw("0          ");
+      printw("0                  ");
     }
 
     if (telemetry->workers[i].ring_dropped_packets > 0) {
       attron(COLOR_PAIR(TUI_COLOR_DROPS));
-      printw("%-10lu ", telemetry->workers[i].ring_dropped_packets);
+      printw("%-18lu", telemetry->workers[i].ring_dropped_packets);
       attroff(COLOR_PAIR(TUI_COLOR_DROPS));
     } else {
-      printw("0          ");
+      printw("0                 ");
     }
-
-    printw("%-10lu %-10lu %-10lu %-10lu %-10lu %-10lu",
-           w_stats->traffic[TRAFFIC_HTTP], w_stats->traffic[TRAFFIC_HTTPS],
-           w_stats->traffic[TRAFFIC_DNS], w_stats->traffic[TRAFFIC_TCP],
-           w_stats->traffic[TRAFFIC_UDP], w_stats->traffic[TRAFFIC_OTHER]);
   }
+
+  if (y < max_y - 4) {
+    y++;
+  }
+
+  // Table 2: Protocols
+  if (y < max_y - 2) {
+    mvprintw(y++, 4, "=== WORKER TRAFFIC PROTOCOLS ===");
+    attron(A_UNDERLINE | A_BOLD);
+    mvprintw(y++, 2,
+             "ID   HTTP               HTTPS              DNS                "
+             "TCP                UDP                OTHER");
+    attroff(A_UNDERLINE | A_BOLD);
+
+    for (uint16_t i = 0; i < telemetry->num_workers && y < max_y - 2; i++) {
+      const worker_stats_t* w_stats = &telemetry->workers[i].stats;
+      mvprintw(y++, 2, "%-4d %-18lu %-18lu %-18lu %-18lu %-18lu %-18lu",
+               telemetry->workers[i].worker_id, w_stats->traffic[TRAFFIC_HTTP],
+               w_stats->traffic[TRAFFIC_HTTPS], w_stats->traffic[TRAFFIC_DNS],
+               w_stats->traffic[TRAFFIC_TCP], w_stats->traffic[TRAFFIC_UDP],
+               w_stats->traffic[TRAFFIC_OTHER]);
+    }
+  }
+
+  return y;
 }
 
 static void draw_spi_rules(int max_y, int max_x, int start_y,
@@ -402,11 +421,10 @@ static void draw_dashboard(tui_t* tui) {
   mvhline(TUI_ROW_CONFIG_HLINE2, 1, ACS_HLINE, max_x - 2);
 
   // 4. Workers Detail Table
-  draw_workers_table(max_y, &telemetry, tui->worker_throughput);
+  int next_y = draw_workers_table(max_y, &telemetry, tui->worker_throughput);
 
   // 5. SPI Rule Hits Stats
-  int rule_section_y = TUI_ROW_WORKERS_DATA_START + telemetry.num_workers;
-  draw_spi_rules(max_y, max_x, rule_section_y, &telemetry);
+  draw_spi_rules(max_y, max_x, next_y, &telemetry);
 
   // Reload notification overlay
   draw_reload_notification(max_y, max_x, tui);

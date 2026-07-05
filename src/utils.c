@@ -4,6 +4,7 @@
 #include <rte_ether.h>
 #include <rte_mempool.h>
 #include <stdint.h>
+#include <stdio.h>
 
 int init_port(uint16_t port_id, struct rte_mempool* mbuf_pool) {
   struct rte_eth_conf port_conf = {
@@ -48,4 +49,28 @@ int init_port(uint16_t port_id, struct rte_mempool* mbuf_pool) {
   }
 
   return 0;
+}
+
+const char* format_human_readable(char* buf, size_t size, uint64_t val) {
+  if (buf == NULL || size == 0) {
+    return "";
+  }
+  enum {
+    TRILLION = 1000000000000ULL,
+    BILLION = 1000000000ULL,
+    MILLION = 1000000ULL,
+    THOUSAND = 1000ULL
+  };
+  if (val >= TRILLION) {
+    (void)snprintf(buf, size, "%.2fT", (double)val / TRILLION);
+  } else if (val >= BILLION) {
+    (void)snprintf(buf, size, "%.2fB", (double)val / BILLION);
+  } else if (val >= MILLION) {
+    (void)snprintf(buf, size, "%.2fM", (double)val / MILLION);
+  } else if (val >= THOUSAND) {
+    (void)snprintf(buf, size, "%.2fK", (double)val / THOUSAND);
+  } else {
+    (void)snprintf(buf, size, "%lu", val);
+  }
+  return buf;
 }

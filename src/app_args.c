@@ -13,15 +13,18 @@
 static void print_usage(const char* prgname) {
   printf(
       "%s [EAL options] -- [-w <num>] [-t <sec>] [-r <path>] [-g "
-      "<path>|--log-file <path>] [--headless|--no-tui] [-p <port_id>|--port "
-      "<port_id>] [--ring-size <size>] [-c <capacity>|--capacity <capacity>] "
+      "<path>|--log-file <path>] [-n|--headless|--no-tui] "
+      "[-h|--human-readable] "
+      "[-p <port_id>|--port <port_id>] [--ring-size <size>] [-c "
+      "<capacity>|--capacity <capacity>] "
       "[--pool-size <size>] [--cache-size <size>] [--aging-chunks <num>]\n"
       "  -w <num>: Number of worker threads to spawn (default %d)\n"
       "  -t <sec>: Flow inactivity timeout in seconds (default %d)\n"
       "  -r <path>: Path to SPI rules configuration file (default %s)\n"
       "  -g <path>|--log-file <path>: Redirect DPDK logs to this file (default "
       "%s in TUI, stderr in headless)\n"
-      "  --headless|--no-tui: Run in headless mode without Terminal UI\n"
+      "  -n|--headless|--no-tui: Run in headless mode without Terminal UI\n"
+      "  -h|--human-readable: Format TUI metrics to be human-readable\n"
       "  -p <port_id>|--port <port_id>: DPDK Ethernet port ID (default 0)\n"
       "  --ring-size <size>: Worker SPSC ring buffer size (power of 2, default "
       "%d)\n"
@@ -46,6 +49,7 @@ int app_parse_args(int argc, char** argv, app_args_t* out_args) {
                  DEFAULT_LOG_FILE);
   out_args->log_to_file = false;
   out_args->headless = false;
+  out_args->human_readable = false;
   out_args->port_id = 0;
   out_args->ring_size = DEFAULT_RING_SIZE;
   out_args->flow_capacity = DEFAULT_FLOW_CAPACITY;
@@ -64,8 +68,9 @@ int app_parse_args(int argc, char** argv, app_args_t* out_args) {
       {"timeout", required_argument, 0, 't'},
       {"rules", required_argument, 0, 'r'},
       {"log-file", required_argument, 0, 'g'},
-      {"headless", no_argument, 0, 'h'},
+      {"headless", no_argument, 0, 'n'},
       {"no-tui", no_argument, 0, 'n'},
+      {"human-readable", no_argument, 0, 'h'},
       {"port", required_argument, 0, 'p'},
       {"ring-size", required_argument, 0, RING_SIZE_VAL},
       {"capacity", required_argument, 0, 'c'},
@@ -80,7 +85,7 @@ int app_parse_args(int argc, char** argv, app_args_t* out_args) {
   optind = 1;
 
   // NOLINTNEXTLINE(concurrency-mt-unsafe)
-  while ((opt = getopt_long(argc, argv, "w:t:r:g:p:c:", long_options,
+  while ((opt = getopt_long(argc, argv, "w:t:r:g:p:c:hn", long_options,
                             &option_index)) != -1) {
     switch (opt) {
       case 'w': {
@@ -134,6 +139,8 @@ int app_parse_args(int argc, char** argv, app_args_t* out_args) {
         break;
       }
       case 'h':
+        out_args->human_readable = true;
+        break;
       case 'n':
         out_args->headless = true;
         break;

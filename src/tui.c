@@ -25,6 +25,7 @@
 #include "common.h"
 #include "flow_table.h"
 #include "spi_rules.h"
+#include "utils.h"
 #include "worker.h"
 
 struct tui {
@@ -93,6 +94,12 @@ static const int TUI_RULES_MIN_Y_PADDING = 4;
 static const int TUI_RELOAD_NOTIF_DURATION_SEC = 2;
 static const int TUI_RELOAD_NOTIF_Y_OFFSET = 3;
 static const int TUI_FOOTER_Y_OFFSET = 1;
+static const int TUI_VAL_BUF_LEN = 32;
+static const int TUI_MSG_BUF_LEN = 512;
+static const int TUI_PPS_STR_LEN = 24;
+static const int TUI_COL_CONFIG_DATA_OFFSET = 10;
+static const double TUI_MILLION = 1000000.0;
+static const double TUI_THOUSAND = 1000.0;
 
 enum {
   TUI_COLOR_TITLE = 1,
@@ -170,18 +177,27 @@ static void draw_header(int max_x, long uptime) {
   attroff(COLOR_PAIR(TUI_COLOR_TITLE) | A_BOLD);
 }
 
+static const char* format_tui_value(char* buf, size_t size, uint64_t val,
+                                    bool hr) {
+  if (hr) {
+    return format_human_readable(buf, size, val);
+  }
+  (void)snprintf(buf, size, "%lu", val);
+  return buf;
+}
+
 static void draw_system_stats(const tui_throughput_t* throughput,
-                              uint64_t total_bytes) {
+                              uint64_t total_bytes, bool hr) {
   attron(COLOR_PAIR(TUI_COLOR_BORDERS) | A_BOLD);
   mvprintw(TUI_ROW_STATS_TITLE, TUI_COL_SYSTEM, "[ SYSTEM ]");
   attroff(COLOR_PAIR(TUI_COLOR_BORDERS) | A_BOLD);
   mvprintw(TUI_ROW_STATS_L1, TUI_COL_SYSTEM, "Rate: ");
   attron(COLOR_PAIR(TUI_COLOR_ACTIVE) | A_BOLD);
   double pps = throughput->current_pps;
-  if (pps >= 1000000.0) {
-    printw("%.2f Mpps", pps / 1000000.0);
-  } else if (pps >= 1000.0) {
-    printw("%.2f Kpps", pps / 1000.0);
+  if (pps >= TUI_MILLION) {
+    printw("%.2f Mpps", pps / TUI_MILLION);
+  } else if (pps >= TUI_THOUSAND) {
+    printw("%.2f Kpps", pps / TUI_THOUSAND);
   } else {
     printw("%.2f pps", pps);
   }
@@ -190,46 +206,68 @@ static void draw_system_stats(const tui_throughput_t* throughput,
   mvprintw(TUI_ROW_STATS_L2, TUI_COL_SYSTEM, "Band: ");
   attron(COLOR_PAIR(TUI_COLOR_ACTIVE) | A_BOLD);
   double mbps = throughput->current_mbps;
-  if (mbps >= 1000.0) {
-    printw("%.2f Gbps", mbps / 1000.0);
+  if (mbps >= TUI_THOUSAND) {
+    printw("%.2f Gbps", mbps / TUI_THOUSAND);
   } else {
     printw("%.2f Mbps", mbps);
   }
   attroff(COLOR_PAIR(TUI_COLOR_ACTIVE) | A_BOLD);
 
-  mvprintw(TUI_ROW_STATS_L3, TUI_COL_SYSTEM, "Byte: %-12lu", total_bytes);
+  char byte_buf[TUI_VAL_BUF_LEN];
+  mvprintw(TUI_ROW_STATS_L3, TUI_COL_SYSTEM, "Byte: %-12s",
+           format_tui_value(byte_buf, sizeof(byte_buf), total_bytes, hr));
 }
 
-static void draw_dispatcher_stats(const app_telemetry_t* telemetry) {
+static void draw_dispatcher_stats(const app_telemetry_t* telemetry, bool hr) {
   attron(COLOR_PAIR(TUI_COLOR_BORDERS) | A_BOLD);
   mvprintw(TUI_ROW_STATS_TITLE, TUI_COL_DISPATCHER, "[ DISPATCHER ]");
   attroff(COLOR_PAIR(TUI_COLOR_BORDERS) | A_BOLD);
-  mvprintw(TUI_ROW_STATS_L1, TUI_COL_DISPATCHER, "RX:   %-10lu",
-           telemetry->dispatcher_received_packets);
-  mvprintw(TUI_ROW_STATS_L2, TUI_COL_DISPATCHER, "TX:   %-10lu",
-           telemetry->dispatcher_routed_packets);
+
+  char rx_buf[TUI_VAL_BUF_LEN];
+  mvprintw(TUI_ROW_STATS_L1, TUI_COL_DISPATCHER, "RX:   %-10s",
+           format_tui_value(rx_buf, sizeof(rx_buf),
+                            telemetry->dispatcher_received_packets, hr));
+
+  char tx_buf[TUI_VAL_BUF_LEN];
+  mvprintw(TUI_ROW_STATS_L2, TUI_COL_DISPATCHER, "TX:   %-10s",
+           format_tui_value(tx_buf, sizeof(tx_buf),
+                            telemetry->dispatcher_routed_packets, hr));
+
+  char drop_buf[TUI_VAL_BUF_LEN];
   mvprintw(TUI_ROW_STATS_L3, TUI_COL_DISPATCHER, "Drop: ");
   if (telemetry->dispatcher_ring_dropped > 0) {
     attron(COLOR_PAIR(TUI_COLOR_DROPS) | A_BOLD);
-    printw("%-10lu", telemetry->dispatcher_ring_dropped);
+    printw("%-10s", format_tui_value(drop_buf, sizeof(drop_buf),
+                                     telemetry->dispatcher_ring_dropped, hr));
     attroff(COLOR_PAIR(TUI_COLOR_DROPS) | A_BOLD);
   } else {
     printw("0         ");
   }
 }
 
-static void draw_flow_table_stats(const app_telemetry_t* telemetry) {
+static void draw_flow_table_stats(const app_telemetry_t* telemetry, bool hr) {
   if (telemetry->flow_table_stats_valid) {
     attron(COLOR_PAIR(TUI_COLOR_BORDERS) | A_BOLD);
     mvprintw(TUI_ROW_STATS_TITLE, TUI_COL_FLOW_TABLE, "[ FLOW TABLE ]");
     attroff(COLOR_PAIR(TUI_COLOR_BORDERS) | A_BOLD);
-    mvprintw(TUI_ROW_STATS_L1, TUI_COL_FLOW_TABLE, "Active:  %-9lu",
-             telemetry->flow_table_stats.active_flows);
-    mvprintw(TUI_ROW_STATS_L2, TUI_COL_FLOW_TABLE, "Created: %-9lu",
-             telemetry->flow_table_stats.created_flows);
-    mvprintw(TUI_ROW_STATS_L3, TUI_COL_FLOW_TABLE, "Del/TO:  %lu/%lu",
-             telemetry->flow_table_stats.deleted_flows,
-             telemetry->flow_table_stats.timeout_flows);
+
+    char act_buf[TUI_VAL_BUF_LEN];
+    mvprintw(TUI_ROW_STATS_L1, TUI_COL_FLOW_TABLE, "Active:  %-9s",
+             format_tui_value(act_buf, sizeof(act_buf),
+                              telemetry->flow_table_stats.active_flows, hr));
+
+    char cre_buf[TUI_VAL_BUF_LEN];
+    mvprintw(TUI_ROW_STATS_L2, TUI_COL_FLOW_TABLE, "Created: %-9s",
+             format_tui_value(cre_buf, sizeof(cre_buf),
+                              telemetry->flow_table_stats.created_flows, hr));
+
+    char del_buf[TUI_VAL_BUF_LEN];
+    char to_buf[TUI_VAL_BUF_LEN];
+    mvprintw(TUI_ROW_STATS_L3, TUI_COL_FLOW_TABLE, "Del/TO:  %s/%s",
+             format_tui_value(del_buf, sizeof(del_buf),
+                              telemetry->flow_table_stats.deleted_flows, hr),
+             format_tui_value(to_buf, sizeof(to_buf),
+                              telemetry->flow_table_stats.timeout_flows, hr));
   }
 }
 
@@ -240,21 +278,23 @@ static void draw_config_section(int max_x, const app_t* app) {
     attron(COLOR_PAIR(TUI_COLOR_BORDERS));
     mvprintw(TUI_ROW_CONFIG_VALS1, 2, "CONFIG:");
     attroff(COLOR_PAIR(TUI_COLOR_BORDERS));
-    mvprintw(TUI_ROW_CONFIG_VALS1, 10,
+    mvprintw(TUI_ROW_CONFIG_VALS1, TUI_COL_CONFIG_DATA_OFFSET,
              "port=%u  workers=%u  timeout=%lus  "
              "capacity=%u  ring=%u  pool=%u  cache=%u  "
              "aging-chunks=%u",
              args->port_id, args->num_workers, args->flow_timeout_seconds,
              args->flow_capacity, args->ring_size, args->pool_size,
              args->cache_size, args->aging_chunks);
-    mvprintw(TUI_ROW_CONFIG_VALS2, 10, "rules=%.60s  log=%.60s",
+    mvprintw(TUI_ROW_CONFIG_VALS2, TUI_COL_CONFIG_DATA_OFFSET,
+             "rules=%.60s  log=%.60s",
              args->rules_filepath[0] ? args->rules_filepath : "(none)",
              (int)args->log_to_file ? args->log_filepath : "(stderr)");
   }
 }
 
 static int draw_workers_table(int max_y, const app_telemetry_t* telemetry,
-                              const tui_throughput_t* worker_throughput) {
+                              const tui_throughput_t* worker_throughput,
+                              bool hr) {
   int y = TUI_ROW_WORKERS_TITLE;
 
   // Table 1: Stats
@@ -272,25 +312,33 @@ static int draw_workers_table(int max_y, const app_telemetry_t* telemetry,
     const worker_stats_t* w_stats = &telemetry->workers[i].stats;
 
     double w_pps = worker_throughput[i].current_pps;
-    char pps_str[24];
-    if (w_pps >= 1000000.0) {
-      (void)snprintf(pps_str, sizeof(pps_str), "%.2fM", w_pps / 1000000.0);
-    } else if (w_pps >= 1000.0) {
-      (void)snprintf(pps_str, sizeof(pps_str), "%.2fK", w_pps / 1000.0);
+    char pps_str[TUI_PPS_STR_LEN];
+    if (w_pps >= TUI_MILLION) {
+      (void)snprintf(pps_str, sizeof(pps_str), "%.2fM", w_pps / TUI_MILLION);
+    } else if (w_pps >= TUI_THOUSAND) {
+      (void)snprintf(pps_str, sizeof(pps_str), "%.2fK", w_pps / TUI_THOUSAND);
     } else {
       (void)snprintf(pps_str, sizeof(pps_str), "%.1f", w_pps);
     }
 
-    mvprintw(y++, TUI_COL_WORKERS_DATA_MARGIN, "%-*d %-*u %-*s %-*lu %-*lu ",
-             TUI_WORKER_ID_WIDTH, telemetry->workers[i].worker_id,
-             TUI_WORKER_LCORE_WIDTH, telemetry->workers[i].lcore_id,
-             TUI_WORKER_PPS_WIDTH, pps_str, TUI_WORKER_COL_WIDTH,
-             w_stats->received_packets, TUI_WORKER_COL_WIDTH,
-             w_stats->forwarded_packets);
+    char rx_buf[TUI_VAL_BUF_LEN];
+    char tx_buf[TUI_VAL_BUF_LEN];
+    mvprintw(
+        y++, TUI_COL_WORKERS_DATA_MARGIN, "%-*d %-*u %-*s %-*s %-*s ",
+        TUI_WORKER_ID_WIDTH, telemetry->workers[i].worker_id,
+        TUI_WORKER_LCORE_WIDTH, telemetry->workers[i].lcore_id,
+        TUI_WORKER_PPS_WIDTH, pps_str, TUI_WORKER_COL_WIDTH,
+        format_tui_value(rx_buf, sizeof(rx_buf), w_stats->received_packets, hr),
+        TUI_WORKER_COL_WIDTH,
+        format_tui_value(tx_buf, sizeof(tx_buf), w_stats->forwarded_packets,
+                         hr));
 
+    char drop_buf[TUI_VAL_BUF_LEN];
     if (w_stats->rule_dropped_packets > 0) {
       attron(COLOR_PAIR(TUI_COLOR_DROPS));
-      printw("%-*lu ", TUI_WORKER_COL_WIDTH, w_stats->rule_dropped_packets);
+      printw("%-*s ", TUI_WORKER_COL_WIDTH,
+             format_tui_value(drop_buf, sizeof(drop_buf),
+                              w_stats->rule_dropped_packets, hr));
       attroff(COLOR_PAIR(TUI_COLOR_DROPS));
     } else {
       printw("%-*s ", TUI_WORKER_COL_WIDTH, "0");
@@ -298,7 +346,9 @@ static int draw_workers_table(int max_y, const app_telemetry_t* telemetry,
 
     if (w_stats->tx_queue_dropped_packets > 0) {
       attron(COLOR_PAIR(TUI_COLOR_DROPS));
-      printw("%-*lu ", TUI_WORKER_COL_WIDTH, w_stats->tx_queue_dropped_packets);
+      printw("%-*s ", TUI_WORKER_COL_WIDTH,
+             format_tui_value(drop_buf, sizeof(drop_buf),
+                              w_stats->tx_queue_dropped_packets, hr));
       attroff(COLOR_PAIR(TUI_COLOR_DROPS));
     } else {
       printw("%-*s ", TUI_WORKER_COL_WIDTH, "0");
@@ -306,8 +356,9 @@ static int draw_workers_table(int max_y, const app_telemetry_t* telemetry,
 
     if (telemetry->workers[i].ring_dropped_packets > 0) {
       attron(COLOR_PAIR(TUI_COLOR_DROPS));
-      printw("%-*lu", TUI_WORKER_COL_WIDTH,
-             telemetry->workers[i].ring_dropped_packets);
+      printw("%-*s", TUI_WORKER_COL_WIDTH,
+             format_tui_value(drop_buf, sizeof(drop_buf),
+                              telemetry->workers[i].ring_dropped_packets, hr));
       attroff(COLOR_PAIR(TUI_COLOR_DROPS));
     } else {
       printw("%-*s", TUI_WORKER_COL_WIDTH, "0");
@@ -332,15 +383,32 @@ static int draw_workers_table(int max_y, const app_telemetry_t* telemetry,
     for (uint16_t i = 0;
          i < telemetry->num_workers && y < max_y - TUI_ROW_BOTTOM_MARGIN; i++) {
       const worker_stats_t* w_stats = &telemetry->workers[i].stats;
+      char h_buf[TUI_VAL_BUF_LEN];
+      char hs_buf[TUI_VAL_BUF_LEN];
+      char d_buf[TUI_VAL_BUF_LEN];
+      char t_buf[TUI_VAL_BUF_LEN];
+      char u_buf[TUI_VAL_BUF_LEN];
+      char o_buf[TUI_VAL_BUF_LEN];
       mvprintw(y++, TUI_COL_WORKERS_DATA_MARGIN,
-               "%-*d %-*lu %-*lu %-*lu %-*lu %-*lu %-*lu", TUI_WORKER_ID_WIDTH,
+               "%-*d %-*s %-*s %-*s %-*s %-*s %-*s", TUI_WORKER_ID_WIDTH,
                telemetry->workers[i].worker_id, TUI_WORKER_COL_WIDTH,
-               w_stats->traffic[TRAFFIC_HTTP], TUI_WORKER_COL_WIDTH,
-               w_stats->traffic[TRAFFIC_HTTPS], TUI_WORKER_COL_WIDTH,
-               w_stats->traffic[TRAFFIC_DNS], TUI_WORKER_COL_WIDTH,
-               w_stats->traffic[TRAFFIC_TCP], TUI_WORKER_COL_WIDTH,
-               w_stats->traffic[TRAFFIC_UDP], TUI_WORKER_COL_WIDTH,
-               w_stats->traffic[TRAFFIC_OTHER]);
+               format_tui_value(h_buf, sizeof(h_buf),
+                                w_stats->traffic[TRAFFIC_HTTP], hr),
+               TUI_WORKER_COL_WIDTH,
+               format_tui_value(hs_buf, sizeof(hs_buf),
+                                w_stats->traffic[TRAFFIC_HTTPS], hr),
+               TUI_WORKER_COL_WIDTH,
+               format_tui_value(d_buf, sizeof(d_buf),
+                                w_stats->traffic[TRAFFIC_DNS], hr),
+               TUI_WORKER_COL_WIDTH,
+               format_tui_value(t_buf, sizeof(t_buf),
+                                w_stats->traffic[TRAFFIC_TCP], hr),
+               TUI_WORKER_COL_WIDTH,
+               format_tui_value(u_buf, sizeof(u_buf),
+                                w_stats->traffic[TRAFFIC_UDP], hr),
+               TUI_WORKER_COL_WIDTH,
+               format_tui_value(o_buf, sizeof(o_buf),
+                                w_stats->traffic[TRAFFIC_OTHER], hr));
     }
   }
 
@@ -348,7 +416,7 @@ static int draw_workers_table(int max_y, const app_telemetry_t* telemetry,
 }
 
 static void draw_spi_rules(int max_y, int max_x, int start_y,
-                           const app_telemetry_t* telemetry) {
+                           const app_telemetry_t* telemetry, bool hr) {
   if (start_y < max_y - TUI_RULES_MIN_Y_PADDING) {
     mvhline(start_y, 1, ACS_HLINE, max_x - 2);
     attron(COLOR_PAIR(TUI_COLOR_BORDERS) | A_BOLD);
@@ -381,9 +449,11 @@ static void draw_spi_rules(int max_y, int max_x, int start_y,
                            TUI_RULE_NAME_MAX_LEN, r->name);
           }
 
+          char hits_buf[TUI_VAL_BUF_LEN];
           mvprintw(ry, rx, "%s: ", name_buf);
           attron(COLOR_PAIR(TUI_COLOR_HITS) | A_BOLD);
-          printw("%-8lu", hits);
+          printw("%-8s",
+                 format_tui_value(hits_buf, sizeof(hits_buf), hits, hr));
           attroff(COLOR_PAIR(TUI_COLOR_HITS) | A_BOLD);
         }
       } else {
@@ -403,7 +473,7 @@ static void draw_reload_notification(int max_y, int max_x, tui_t* tui) {
       int msg_y = max_y - TUI_RELOAD_NOTIF_Y_OFFSET;
       mvhline(msg_y, 1, ' ', max_x - 2);
       attron(COLOR_PAIR(TUI_COLOR_ACTIVE) | A_BOLD);
-      char msg_buf[512];
+      char msg_buf[TUI_MSG_BUF_LEN];
       const char* rules_path = app_get_rules_filepath(tui->app);
       (void)snprintf(msg_buf, sizeof(msg_buf),
                      ">>> SPI Rules Reloaded Successfully from %s <<<",
@@ -452,10 +522,13 @@ static void draw_dashboard(tui_t* tui) {
   // 2. Header (Blue Bar)
   draw_header(max_x, uptime);
 
+  const app_args_t* args = app_get_args(tui->app);
+  bool hr = ((args != NULL) ? (int)args->human_readable : false) != 0;
+
   // Draw stats inside the box
-  draw_system_stats(&tui->throughput, telemetry.total_bytes);
-  draw_dispatcher_stats(&telemetry);
-  draw_flow_table_stats(&telemetry);
+  draw_system_stats(&tui->throughput, telemetry.total_bytes, hr);
+  draw_dispatcher_stats(&telemetry, hr);
+  draw_flow_table_stats(&telemetry, hr);
 
   // 3. Config Rows
   draw_config_section(max_x, tui->app);
@@ -463,10 +536,11 @@ static void draw_dashboard(tui_t* tui) {
   mvhline(TUI_ROW_CONFIG_HLINE2, 1, ACS_HLINE, max_x - 2);
 
   // 4. Workers Detail Table
-  int next_y = draw_workers_table(max_y, &telemetry, tui->worker_throughput);
+  int next_y =
+      draw_workers_table(max_y, &telemetry, tui->worker_throughput, hr);
 
   // 5. SPI Rule Hits Stats
-  draw_spi_rules(max_y, max_x, next_y, &telemetry);
+  draw_spi_rules(max_y, max_x, next_y, &telemetry, hr);
 
   // Reload notification overlay
   draw_reload_notification(max_y, max_x, tui);

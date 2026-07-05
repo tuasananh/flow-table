@@ -23,6 +23,8 @@ typedef struct {
   bool log_to_file;
   /** Flag indicating whether ncurses TUI should be bypassed */
   bool headless;
+  /** Whether TUI metrics should be formatted as human-readable */
+  bool human_readable;
   /** DPDK Ethernet port identifier */
   uint16_t port_id;
   /** Worker SPSC ring buffer size */

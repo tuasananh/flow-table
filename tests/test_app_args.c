@@ -17,6 +17,7 @@ static void test_parse_defaults(void) {
   assert(strcmp(args.log_filepath, DEFAULT_LOG_FILE) == 0);
   assert(args.log_to_file == false);
   assert(args.headless == false);
+  assert(args.human_readable == false);
   assert(args.port_id == 0);
   assert(args.ring_size == DEFAULT_RING_SIZE);
   assert(args.flow_capacity == DEFAULT_FLOW_CAPACITY);
@@ -178,10 +179,25 @@ static void test_parse_invalid_aging_chunks(void) {
   PASS();
 }
 
+static void test_parse_human_readable(void) {
+  app_args_t args;
+  char* argv1[] = {"flowtable", "-h", NULL};
+  int ret = app_parse_args(2, argv1, &args);
+  assert(ret == 0);
+  assert(args.human_readable == true);
+
+  char* argv2[] = {"flowtable", "--human-readable", NULL};
+  ret = app_parse_args(2, argv2, &args);
+  assert(ret == 0);
+  assert(args.human_readable == true);
+  PASS();
+}
+
 int main(void) {
   printf("Running app_args tests...\n\n");
   test_parse_defaults();
   test_parse_valid();
+  test_parse_human_readable();
   test_parse_invalid_worker();
   test_parse_unexpected_positional();
   test_parse_filename_too_long();

@@ -34,9 +34,6 @@ typedef enum {
 /**
  * @struct worker_stats
  * @brief Thread-local statistics counters for a worker.
- *
- * Aligned to the cache line size to prevent false sharing when multiple cores
- * are active and telemetry metrics are queried by the master core.
  */
 typedef struct worker_stats {
   /** Total packets successfully dequeued from the ring buffer */
@@ -53,7 +50,7 @@ typedef struct worker_stats {
 
   /** Packet counters per traffic protocol type */
   uint64_t traffic[TRAFFIC_TYPE_COUNT];
-} __rte_cache_aligned worker_stats_t;
+} worker_stats_t;
 
 #include "spi_rules.h"
 
@@ -81,9 +78,9 @@ typedef struct worker {
   /** Atomic flag indicator to stop packet processing loop */
   atomic_bool should_stop;
 
-  /** Cache-aligned thread-local statistics counters */
+  /** Thread-local statistics counters */
   worker_stats_t stats;
-} __rte_cache_aligned worker_t;
+} worker_t;
 
 /**
  * @brief Create and initialize a new worker context.

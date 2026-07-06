@@ -16,8 +16,7 @@
 /**
  * @brief Dispatcher-local statistics tracking.
  *
- * Placed in its own structure and cache-aligned to prevent false sharing
- * with worker cores.
+ * Placed in its own structure.
  */
 typedef struct dispatcher_stats {
   /** Total packets received from the RX port */
@@ -46,13 +45,12 @@ typedef struct dispatcher {
   unsigned int rcu_thread_id;
 
   dispatcher_stats_t stats;
-} __rte_cache_aligned dispatcher_t;
+} dispatcher_t;
 
 /**
  * @brief Create and initialize a new dispatcher context.
  *
- * Allocates the dispatcher structure on the local NUMA socket of the main lcore
- * and aligns it to the cache line boundary.
+ * Allocates the dispatcher structure on the local NUMA socket of the main lcore.
  *
  * @param table Reference to the shared flow table.
  * @param worker_rings Array of rings for worker cores.

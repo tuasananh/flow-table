@@ -70,7 +70,7 @@ typedef struct flow_entry {
   uint8_t worker_id;
   /** Flow status state (e.g., FLOW_STATE_ACTIVE) */
   uint8_t state;
-  /** Padding for structure alignment and cache boundary */
+  /** Padding for structure alignment */
   uint8_t padding;
   /** Timestamp when the flow was created (TSC cycles) */
   uint64_t created_at_tsc;
@@ -80,7 +80,7 @@ typedef struct flow_entry {
   _Atomic uint64_t pkt_count;
   /** Total bytes processed in this flow (Atomic) */
   _Atomic uint64_t byte_count;
-} __rte_cache_aligned flow_entry_t;  // Aligned to cache to avoid false sharing
+} flow_entry_t;
 
 /**
  * @struct flow_table_stats

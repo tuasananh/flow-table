@@ -1,5 +1,5 @@
 \documentclass[12pt,a4paper,twoside]{report}
-\usepackage[vietnamese,english]{babel}
+\usepackage[vietnamese]{babel}
 \usepackage{amsmath,amssymb,amsfonts}
 \usepackage{fontspec}
 \setmainfont{Liberation Serif}
@@ -87,7 +87,6 @@
 \fancyhf{}
 \renewcommand{\chaptermark}[1]{\markboth{\thechapter.\ #1}{}}
 \fancyhead[L]{\fontsize{9pt}{11pt}\selectfont\leftmark}
-\fancyhead[R]{\fontsize{8pt}{10pt}\selectfont Adapted from: Nguyen Duy Hung et al., TNU JST, 2024}
 \fancyfoot[C]{\thepage}
 \renewcommand{\headrulewidth}{0.4pt}
 \renewcommand{\footrulewidth}{0pt}
@@ -109,7 +108,9 @@
 }
 
 \addto\captionsvietnamese{%
-  \renewcommand{\listtablename}{Danh mục bảng biểu}%
+  \renewcommand{\contentsname}{Mục lục}%
+  \renewcommand{\listfigurename}{Danh mục hình vẽ}%
+  \renewcommand{\listtablename}{Danh mục đồ thị}%
 }
 
 \begin{document}
@@ -147,8 +148,6 @@
         \end{tabular}
         
         \vfill
-        \large
-        Hà Nội, Tháng 7 Năm 2026
     \end{center}
 \end{titlepage}
 
@@ -199,7 +198,7 @@ Các đóng góp chính và nội dung nghiên cứu thực tiễn của dự á
 \chapter{Giới thiệu}
 
 \section{Bối cảnh đề tài}
-Trong các hệ thống mạng lõi viễn thông hiện đại, việc theo dõi và kiểm soát trạng thái các kết nối mạng là yêu cầu bắt buộc đối với các phần cứng Firewall, Load Balancer, CGNAT và các bộ định tuyến biên viễn thông. Với hàng triệu gói tin đi qua mỗi giây, hệ thống cần duy trì một cấu trúc dữ liệu bảng luồng (Flow Table) để lưu thông tin định danh phiên truyền thông (5-Tuple). 
+Trong các hệ thống mạng lõi viễn thông hiện đại, việc theo dõi và kiểm soát trạng thái các kết nối mạng là yêu cầu bắt buộc đối với các phần cứng Firewall, Load Balancer, CGNAT và các bộ định tuyến biên viễn thông. Với hàng triệu gói tin đi qua mỗi giây, hệ thống cần duy trì một cấu trúc dữ liệu Flow Table để lưu thông tin định danh phiên truyền thông (5-Tuple). 
 
 Tuy nhiên, các kiến trúc phần mềm mạng Linux truyền thống chạy trong không gian nhân gặp phải các giới hạn nghiêm trọng về hiệu năng hệ thống phần cứng:
 \begin{itemize}
@@ -208,13 +207,13 @@ Tuy nhiên, các kiến trúc phần mềm mạng Linux truyền thống chạy 
     \item \textbf{Buffer copy overhead:} Kernel Linux phải cấp phát cấu trúc gói tin và thực hiện sao chép dữ liệu payload từ bộ nhớ của NIC vật lý vào kernel space, sau đó tiếp tục sao chép sang vùng nhớ của ứng dụng user space.
 \end{itemize}
 
-Để vượt qua các giới hạn này, việc tối ưu hóa Data Plane bằng kỹ thuật bỏ qua nhân của DPDK là giải pháp tất yếu. Cơ chế Poll Mode Driver của DPDK ánh xạ trực tiếp các thanh ghi cấu hình ring buffer của NIC vật lý vào không gian bộ nhớ người dùng thông qua Hugepages và truy cập trực tiếp DMA. Các nhân xử lý sẽ chạy một vòng lặp Polling liên tục quét và đọc trực tiếp gói tin \texttt{rte\_mbuf} từ phần cứng NIC mà không phát sinh bất kỳ ngắt vật lý hay lệnh hệ thống nào, loại bỏ hoàn toàn overhead sao chép bộ nhớ trên RAM. Việc xử lý gói tin đồng thời yêu cầu phải phân tải đồng đều lên các CPU lõi, đồng thời bảo toàn tính nhất quán luồng (gói tin cùng kết nối luôn do một Worker Core xử lý) để tránh hiện tượng đảo lộn thứ tự gói tin.
+Để vượt qua các giới hạn này, việc tối ưu hóa Data Plane bằng kỹ thuật Kernel Bypass của DPDK là giải pháp tất yếu. Cơ chế Poll Mode Driver của DPDK ánh xạ trực tiếp các thanh ghi cấu hình ring buffer của NIC vật lý vào không gian bộ nhớ người dùng thông qua Hugepages và truy cập trực tiếp DMA. Các nhân xử lý sẽ chạy một vòng lặp Polling liên tục quét và đọc trực tiếp gói tin từ phần cứng NIC mà không phát sinh bất kỳ ngắt vật lý hay lệnh hệ thống nào, loại bỏ hoàn toàn overhead sao chép bộ nhớ trên RAM. Việc xử lý gói tin đồng thời yêu cầu phải phân tải đồng đều lên các CPU lõi, đồng thời bảo toàn tính nhất quán luồng để tránh hiện tượng đảo lộn thứ tự gói tin.
 
 
 \section{Yêu cầu hệ thống}
 Để thiết lập các mục tiêu kỹ thuật rõ ràng cho dự án FlowTable, các yêu cầu thiết kế được chuẩn hóa và phân nhóm thành yêu cầu chức năng (Bảng \ref{tab:func_req}) và yêu cầu phi chức năng (Bảng \ref{tab:nonfunc_req}).
 
-\begin{table}[H]
+\begin{table}[htbp]
     \centering
     \caption{Các yêu cầu chức năng lõi của hệ thống}
     \label{tab:func_req}
@@ -223,18 +222,18 @@ Tuy nhiên, các kiến trúc phần mềm mạng Linux truyền thống chạy 
         \toprule
         \textbf{Nhóm tính năng} & \textbf{Yêu cầu chi tiết} \\
         \midrule
-        Parser \& Extraction & Trích xuất chính xác 5-Tuple (Src IP, Dst IP, Src Port, Dst Port, Protocol) từ gói tin. Hỗ trợ TCP, UDP, ICMP và ARP. \\
-        Flow Table Management & Hỗ trợ chèn kết nối mới, cập nhật timestamp hoạt động của luồng, tra cứu trạng thái luồng song song. \\
+        Parser \& Extraction & Trích xuất chính xác 5-Tuple (Src IP, Dst IP, Src Port, Dst Port, Protocol) từ gói tin. \\
+        Flow Table Management & Hỗ trợ chèn kết nối mới, cập nhật timestamp hoạt động của luồng, tra cứu trạng thái luồng. \\
         Load Balancing & Phân chia lưu lượng mạng đều dựa trên Source IP tới $N$ Worker, độ lệch tải $\le 10\%$. \\
-        Flow Aging & Quét dọn dẹp các luồng không hoạt động quá 5 giây bất đồng bộ. \\
-        SPI Rule Engine & Lọc gói tin dựa theo tập luật Wildcard IP/Port; hỗ trợ hành vi \texttt{FORWARD} và \texttt{DROP}. \\
-        Real-time TUI & Hiển thị thông số Dashboard NCurses trực quan bao gồm Mpps, Gbps, CPU Core load và số liệu Worker. \\
+        Flow Aging & Dọn dẹp các luồng không hoạt động quá 5 giây. \\
+        SPI Rule Engine & Lọc gói tin dựa theo tập luật Wildcard IP/Port; hỗ trợ hành vi \texttt{FORWARD}, \texttt{DROP}, \texttt{COUNT}, và \texttt{LOG}. \\
+        Real-time TUI & Hiển thị thông số trực quan bao gồm Mpps, Gbps, CPU Core load và số liệu Worker. \\
         \bottomrule
     \end{tabular}
     }
 \end{table}
 
-\begin{table}[H]
+\begin{table}[htbp]
     \centering
     \caption{Các yêu cầu phi chức năng (Kiến trúc \& Hiệu năng)}
     \label{tab:nonfunc_req}
@@ -252,65 +251,46 @@ Tuy nhiên, các kiến trúc phần mềm mạng Linux truyền thống chạy 
     }
 \end{table}
 
-Để làm rõ thế mạnh vượt trội của giải pháp tối ưu hóa Data Plane bằng DPDK Kernel Bypass, tác giả đã thiết lập bảng so sánh kiến trúc giữa giải pháp mạng Linux Kernel Netfilter (nf\_conntrack/iptables) truyền thống và hệ thống FlowTable cải tiến tại Bảng \ref{tab:comparison_table}.
-
-\begin{table}[H]
-    \centering
-    \caption{So sánh kiến trúc Netfilter (Linux Kernel) và FlowTable (DPDK)}
-    \label{tab:comparison_table}
-    \resizebox{\textwidth}{!}{
-    \begin{tabular}{lll}
-        \toprule
-        \textbf{Đặc tính kiến trúc} & \textbf{Kiến trúc Linux Kernel (Netfilter)} & \textbf{FlowTable (DPDK Bypass)} \\
-        \midrule
-        Chế độ Driver & Bị động theo ngắt phần cứng (Interrupts) & Chủ động thăm dò liên tục (Polling Mode PMD) \\
-        Chuyển cảnh CPU & Thường xuyên chuyển cảnh Kernel/User space & Không chuyển cảnh (Core Pinning chuyên biệt) \\
-        Sao chép dữ liệu & Multi-copy (Sao chép \texttt{sk\_buff} qua RAM) & Zero-copy (Truy cập trực tiếp vùng nhớ mbuf) \\
-        Cơ chế Đồng bộ & Sử dụng khóa mutex/spinlock truyền thống & Lock-free (LF Hashing, RCU QSBR, SPSC Ring) \\
-        Quản lý bộ nhớ & Động thông qua cơ chế cấp phát \texttt{kmalloc} & Pre-allocated (Mempool hugepages từ trước) \\
-        Hiệu năng tối đa & Bị giới hạn ở ngưỡng ~1-2 Mpps & Đạt hiệu năng cực đại ~18.8 Mpps \\
-        \bottomrule
-    \end{tabular}
-    }
-\end{table}
-
+Hình \ref{fig:use_case} mô tả trực quan các Use Case của hệ thống.
 
 \begin{figure}[htbp]
     \centering
     \resizebox{0.85\textwidth}{!}{
     \begin{tikzpicture}[
-        usecase/.style={draw, ellipse, minimum height=0.9cm, text width=3.4cm, fill=green!15, align=center, font=\scriptsize},
+        % Yêu cầu: \usetikzlibrary{positioning, fit, shapes.geometric} ở phần preamble
+        node distance=0.5cm and 2.5cm, % Khoảng cách dọc 0.5cm, khoảng cách ngang 2.5cm
+        usecase/.style={draw, ellipse, minimum height=0.3cm, text width=3.4cm, fill=green!15, align=center, font=\scriptsize},
         actor/.style={draw, rectangle, minimum height=1.3cm, text width=2.2cm, fill=blue!15, align=center, rounded corners, font=\scriptsize},
         system/.style={draw, rectangle, dashed, inner sep=0.4cm},
         arrow/.style={draw, -, >=stealth, thick}
     ]
-        % Actors
-        \node[actor] (admin) at (-5.5, 0) {Quản trị viên\\(Control Plane)};
-        \node[actor] (nic) at (5.5, 0) {Card mạng (NIC)\\(Data Plane)};
+        % Use cases (xếp dọc ở giữa)
+        \node[usecase] (uc3) {Giám sát hiệu năng qua Dashboard TUI};
+        \node[usecase, above=of uc3] (uc2) {Cấu hình tập luật lọc gói SPI};
+        \node[usecase, above=of uc2] (uc1) {Khởi động hệ thống};
         
-        % Use cases
-        \node[usecase] (uc1) at (0, 2.0) {Khởi động\\hệ thống};
-        \node[usecase] (uc2) at (0, 1.0) {Cấu hình tập luật\\lọc gói SPI};
-        \node[usecase] (uc3) at (0, 0) {Giám sát hiệu năng\\qua Dashboard TUI};
-        \node[usecase] (uc4) at (0, -1.0) {Gửi gói tin mạng\\vào hệ thống};
-        \node[usecase] (uc5) at (0, -2.0) {Nhận các gói tin\\đã xử lý};
+        \node[usecase, below=of uc3] (uc4) {Gửi gói tin mạng vào hệ thống};
+        \node[usecase, below=of uc4] (uc5) {Nhận các gói tin đã xử lý};
+        
+        % Actors (đặt sang hai bên của uc3)
+        \node[actor, left=of uc3] (admin) {Quản trị viên\\(Control Plane)};
+        \node[actor, right=of uc3] (nic) {Card mạng (NIC)\\(Data Plane)};
         
         % System boundary box
         \node[system, fit=(uc1) (uc2) (uc3) (uc4) (uc5), label=above:\textbf{Hệ thống FlowTable}] (sys) {};
         
         % Connections
-        \draw[arrow] (admin) -- (uc1);
-        \draw[arrow] (admin) -- (uc2);
-        \draw[arrow] (admin) -- (uc3);
+        \draw[arrow] (admin) -- (uc1.west);
+        \draw[arrow] (admin) -- (uc2.west);
+        \draw[arrow] (admin) -- (uc3.west);
         
-        \draw[arrow] (nic) -- (uc4);
-        \draw[arrow] (nic) -- (uc5);
+        \draw[arrow] (nic) -- (uc4.east);
+        \draw[arrow] (nic) -- (uc5.east);
     \end{tikzpicture}
     }
     \caption{Use Case Diagram của hệ thống FlowTable.}
     \label{fig:use_case}
 \end{figure}
-
 \section{Phạm vi và Giới hạn hệ thống}
 Hệ thống hiện tại được thiết kế như một phiên bản MVP (Minimum Viable Product) tập trung chứng minh tính đúng đắn của giải thuật xử lý Data Plane hiệu năng cao trên môi trường máy chủ Linux local. Các giới hạn nằm ngoài phạm vi bao gồm việc phân tích sâu ứng dụng (Deep Packet Inspection), triển khai cụm phân tải động ngoài Kubernetes, và tự động hóa CI/CD hoàn chỉnh lên môi trường staging.
 
@@ -359,20 +339,31 @@ Toàn bộ mã nguồn dự án được xây dựng bằng ngôn ngữ C chuẩ
 \end{itemize}
 \end{flushleft}
 
+Hình \ref{fig:component_diag} thể hiện cấu trúc phân lớp của hệ thống.
+
 \begin{figure}[htbp]
     \centering
     \resizebox{0.85\textwidth}{!}{
     \begin{tikzpicture}[
+        % Khai báo khoảng cách dọc/ngang mặc định cho relative positioning
+        node distance=1.5cm and 2cm, 
         component/.style={draw, rectangle, minimum height=1.1cm, text width=3.2cm, fill=cyan!15, align=center, rounded corners, thick, font=\scriptsize},
         arrow/.style={->, >=stealth, thick}
     ]
-        % Components
-        \node[component] (eal) at (-5.5, 2) {EAL Init \& Hugepages\\(main.c, app.c)};
-        \node[component] (flowtable) at (0, 2) {Flow Table Hash\\(flow\_table.c, aging.c)};
-        \node[component] (rules) at (5.5, 2) {SPI Rule Engine\\(spi\_rules.c)};
-        \node[component] (dispatcher) at (-2.8, 0) {Dispatcher\\(dispatcher.c)};
-        \node[component] (worker) at (2.8, 0) {Worker Cores\\(worker.c)};
-        \node[component] (tui) at (0, -2.5) {Monitoring Dashboard\\(tui.c)};
+        % 1. Lấy Flow Table làm trung tâm của hàng trên cùng
+        \node[component] (flowtable) {Flow Table Hash\\(flow\_table.c, aging.c)};
+        
+        % 2. EAL và Rules nằm cách đều hai bên của Flow Table
+        \node[component, left=of flowtable] (eal) {EAL Init \& Hugepages\\(main.c, app.c)};
+        \node[component, right=of flowtable] (rules) {SPI Rule Engine\\(spi\_rules.c)};
+        
+        % 3. Dispatcher và Worker nằm hàng dưới. 
+        % Sử dụng xshift để đẩy chúng lệch ra hai bên sao cho nằm giữa EAL/Rules và Flow Table
+        \node[component, below=0.9cm of flowtable, xshift=-2.8cm] (dispatcher) {Dispatcher\\(dispatcher.c)};
+        \node[component, below=0.9cm of flowtable, xshift=2.8cm] (worker) {Worker Cores\\(worker.c)};
+        
+        % 4. TUI nằm dưới cùng, tự động căn thẳng hàng dọc với Flow Table
+        \node[component, below=3.5cm of flowtable] (tui) {Monitoring Dashboard\\(tui.c)};
 
         % Interfaces / Dependencies
         \draw[arrow] (dispatcher) -- (eal);
@@ -387,7 +378,7 @@ Toàn bộ mã nguồn dự án được xây dựng bằng ngôn ngữ C chuẩ
         \draw[arrow] (tui) -- (worker);
     \end{tikzpicture}
     }
-    \caption{Component Diagram thể hiện cấu trúc phân lớp module.}
+    \caption{Các thành phần của hệ thống.}
     \label{fig:component_diag}
 \end{figure}
 
@@ -461,29 +452,42 @@ Hệ thống FlowTable xây dựng dựa trên kiến trúc phân chia nhiệm v
     \centering
     \resizebox{\textwidth}{!}{
     \begin{tikzpicture}[
-        node distance=1.5cm and 1cm,
+        % Yêu cầu: \usetikzlibrary{positioning, fit} ở preamble
+        node distance=0.4cm and 1.2cm, % Khoảng cách dọc 0.4cm, khoảng cách ngang 1.2cm
         block/.style={draw, rectangle, minimum height=1cm, text width=2.4cm, align=center, fill=blue!10, rounded corners, font=\scriptsize},
         ring/.style={draw, circle, minimum size=1.2cm, fill=green!15, align=center, font=\scriptsize},
         arrow/.style={->, >=stealth, thick}
     ]
-        % Nodes
-        \node[block] (rx) {Ingress NIC / PCAP\\Virtual Port};
-        \node[block, right=of rx] (disp) {Dispatcher\\(lcore 0)};
+        % 1. Xây dựng xương sống: Cột các Rings
+        \node[ring] (ring0) {Ring 0\\(SPSC)};
+        \node[ring, below=of ring0] (ring1) {Ring 1\\(SPSC)};
+        \node[ring, below=of ring1] (ring2) {Ring 2\\(SPSC)};
+        \node[ring, below=of ring2] (ring3) {Ring 3\\(SPSC)};
         
-        \node[ring, right=of disp, yshift=1.8cm] (ring0) {Ring 0\\(SPSC)};
-        \node[ring, right=of disp, yshift=0.6cm] (ring1) {Ring 1\\(SPSC)};
-        \node[ring, right=of disp, yshift=-0.6cm] (ring2) {Ring 2\\(SPSC)};
-        \node[ring, right=of disp, yshift=-1.8cm] (ring3) {Ring 3\\(SPSC)};
-        
+        % 2. Các Worker nằm song song ngay bên phải từng Ring tương ứng
         \node[block, right=of ring0] (w0) {Worker 0\\(lcore 1)};
         \node[block, right=of ring1] (w1) {Worker 1\\(lcore 2)};
         \node[block, right=of ring2] (w2) {Worker 2\\(lcore 3)};
         \node[block, right=of ring3] (w3) {Worker 3\\(lcore 4)};
         
-        \node[block, right=of w1, yshift=-0.6cm, minimum height=2.5cm] (tx) {TX / Free\\(rte\_pktmbuf\_free)};
+        % 3. Khối Fan-Out: Nhóm các Rings lại thành một khối vô hình để lấy tâm
+        \node[fit=(ring0)(ring3), inner sep=0pt] (ring_group) {};
+        
+        % Đặt Dispatcher sang bên trái và TỰ ĐỘNG CĂN GIỮA theo chiều dọc của toàn nhóm Rings
+        \node[block, left=of ring_group] (disp) {Dispatcher\\(lcore 0)};
+        
+        % Ingress nằm thẳng bên trái Dispatcher
+        \node[block, left=of disp] (rx) {Ingress NIC / PCAP\\Virtual Port};
+        
+        % 4. Khối Fan-In: Nhóm các Worker lại thành khối vô hình để lấy tâm
+        \node[fit=(w0)(w3), inner sep=0pt] (worker_group) {};
+        
+        % Đặt TX sang bên phải và tự động căn giữa theo toàn nhóm Worker
+        \node[block, right=of worker_group, minimum height=2.5cm] (tx) {TX / Free\\(rte\_pktmbuf\_free)};
 
-        % Arrows
+        % --- Gắn các mũi tên liên kết ---
         \draw[arrow] (rx) -- node[above, font=\scriptsize] {Burst} (disp);
+        
         \draw[arrow] (disp.east) -- (ring0.west);
         \draw[arrow] (disp.east) -- (ring1.west);
         \draw[arrow] (disp.east) -- (ring2.west);
@@ -506,51 +510,67 @@ Hệ thống FlowTable xây dựng dựa trên kiến trúc phân chia nhiệm v
 
 Để làm rõ hơn trình tự tương tác thời gian thực giữa các thành phần phần cứng và phần mềm trong quá trình xử lý gói tin, vòng đời chi tiết của một gói tin đi qua hệ thống được mô tả dưới dạng Sequence Diagram tại Hình~\ref{fig:sequence_diag}.
 
+
 \begin{figure}[htbp]
     \centering
     \resizebox{0.85\textwidth}{!}{
     \begin{tikzpicture}[
+        % Cần khai báo: \usetikzlibrary{positioning, fit, calc} ở preamble
+        node distance=0.8cm and 1.2cm, % 0.8cm dọc, 1.2cm ngang (giữa các actor)
         lifeline/.style={draw, dashed, gray, thick},
         actor/.style={draw, rectangle, fill=blue!10, minimum width=2.2cm, minimum height=0.8cm, align=center},
-        active/.style={draw, fill=yellow!20, minimum width=0.3cm},
+        active/.style={draw, fill=yellow!20, minimum width=0.3cm, inner sep=0pt},
         arrow/.style={->, >=stealth, thick}
     ]
-        % Headings
-        \node[actor] (nic) at (0, 6) {NIC PMD};
-        \node[actor] (disp) at (3, 6) {Dispatcher\\(Core 0)};
-        \node[actor] (ft) at (6, 6) {Flow Table};
-        \node[actor] (ring) at (9, 6) {SPSC Ring};
-        \node[actor] (wrk) at (12, 6) {Worker\\(Core 1-4)};
-        \node[actor] (spi) at (15, 6) {Rule Engine};
+        % 1. Các Actor (Định vị ngang tương đối)
+        \node[actor] (nic) {NIC PMD};
+        \node[actor, right=of nic] (disp) {Dispatcher\\(Core 0)};
+        \node[actor, right=of disp] (ft) {Flow Table};
+        \node[actor, right=of ft] (ring) {SPSC Ring};
+        \node[actor, right=of ring] (wrk) {Worker\\(Core 1-4)};
+        \node[actor, right=of wrk] (spi) {Rule Engine};
         
-        % Lifelines
-        \draw[lifeline] (nic) -- (0, 0);
-        \draw[lifeline] (disp) -- (3, 0);
-        \draw[lifeline] (ft) -- (6, 0);
-        \draw[lifeline] (ring) -- (9, 0);
-        \draw[lifeline] (wrk) -- (12, 0);
-        \draw[lifeline] (spi) -- (15, 0);
+        % 2. Trục thời gian (Định vị dọc tương đối)
+        % Khai báo các mốc thời gian tuần tự từ trên xuống dưới
+        \coordinate[below=1.0cm of nic] (t1);
+        \coordinate[below=0.6cm of t1] (t2);
+        \coordinate[below=0.6cm of t2] (t3);
+        \coordinate[below=1.0cm of t3] (t4);
+        \coordinate[below=0.8cm of t4] (t5);
+        \coordinate[below=0.8cm of t5] (t6);
+        \coordinate[below=0.6cm of t6] (t7);
+        \coordinate[below=0.8cm of t7] (t8);
+        \coordinate[below=0.5cm of t8] (tend); % Mốc kết thúc Lifeline
         
-        % Active blocks
-        \node[active, minimum height=5cm] (a_nic) at (0, 3) {};
-        \node[active, minimum height=4.5cm] (a_disp) at (3, 2.75) {};
-        \node[active, minimum height=1.5cm] (a_ft) at (6, 4.25) {};
-        \node[active, minimum height=1.0cm] (a_ring) at (9, 2.5) {};
-        \node[active, minimum height=2.0cm] (a_wrk) at (12, 1.5) {};
-        \node[active, minimum height=1.0cm] (a_spi) at (15, 1.25) {};
+        % 3. Vẽ Lifelines (Tự động kéo dài từ Actor xuống mốc thời gian cuối)
+        \draw[lifeline] (nic) -- (nic |- tend);
+        \draw[lifeline] (disp) -- (disp |- tend);
+        \draw[lifeline] (ft) -- (ft |- tend);
+        \draw[lifeline] (ring) -- (ring |- tend);
+        \draw[lifeline] (wrk) -- (wrk |- tend);
+        \draw[lifeline] (spi) -- (spi |- tend);
         
-        % Sequence messages
-        \draw[arrow] (0, 5.0) -- node[above, font=\scriptsize] {Packet Burst (nb\_pkts)} (3, 5.0);
-        \draw[arrow] (3, 4.5) -- node[above, font=\scriptsize] {flow\_table\_lookup\_bulk} (6, 4.5);
-        \draw[arrow] (6, 4.0) -- node[above, font=\scriptsize] {Return Hit Mask} (3, 4.0);
+        % 4. Các khối Active màu vàng (Dùng fit để bao trọn từ thời gian bắt đầu đến kết thúc)
+        \node[active, fit={(nic |- t1) (nic |- t8)}] (a_nic) {};
+        \node[active, fit={(disp |- t1) (disp |- t4)}] (a_disp) {};
+        \node[active, fit={(ft |- t2) (ft |- t3)}] (a_ft) {};
+        \node[active, fit={(ring |- t4) (ring |- t5)}] (a_ring) {};
+        \node[active, fit={(wrk |- t5) (wrk |- t8)}] (a_wrk) {};
+        \node[active, fit={(spi |- t6) (spi |- t7)}] (a_spi) {};
         
-        \draw[arrow] (3, 3.2) -- node[above, font=\scriptsize] {rte\_ring\_enqueue} (9, 3.2);
-        \draw[arrow] (12, 2.5) -- node[above, font=\scriptsize] {rte\_ring\_dequeue} (9, 2.5);
+        % 5. Mũi tên tương tác (Bắt dính vào viền đông/tây của khối active tại mốc thời gian tương ứng)
+        \draw[arrow] (a_nic.east |- t1) -- node[above, font=\scriptsize] {Packet Burst (nb\_pkts)} (a_disp.west |- t1);
         
-        \draw[arrow] (12, 1.8) -- node[above, font=\scriptsize] {spi\_rule\_engine\_match} (15, 1.8);
-        \draw[arrow] (15, 1.3) -- node[above, font=\scriptsize] {Return Action} (12, 1.3);
+        \draw[arrow] (a_disp.east |- t2) -- node[above, font=\scriptsize] {flow\_table\_lookup\_bulk} (a_ft.west |- t2);
+        \draw[arrow] (a_ft.west |- t3) -- node[above, font=\scriptsize] {Return Hit Mask} (a_disp.east |- t3);
         
-        \draw[arrow] (12, 0.7) -- node[above, font=\scriptsize] {rte\_pktmbuf\_free} (0, 0.7);
+        \draw[arrow] (a_disp.east |- t4) -- node[above, font=\scriptsize] {rte\_ring\_enqueue} (a_ring.west |- t4);
+        \draw[arrow] (a_wrk.west |- t5) -- node[above, font=\scriptsize] {rte\_ring\_dequeue} (a_ring.east |- t5);
+        
+        \draw[arrow] (a_wrk.east |- t6) -- node[above, font=\scriptsize] {spi\_rule\_engine\_match} (a_spi.west |- t6);
+        \draw[arrow] (a_spi.west |- t7) -- node[above, font=\scriptsize] {Return Action} (a_wrk.east |- t7);
+        
+        \draw[arrow] (a_wrk.west |- t8) -- node[above, font=\scriptsize] {rte\_pktmbuf\_free} (a_nic.east |- t8);
     \end{tikzpicture}
     }
     \caption{Sequence Diagram mô tả vòng đời của gói tin qua hệ thống.}
@@ -723,28 +743,37 @@ Quy tắc lọc gói tin SPI hỗ trợ cơ chế cập nhật nóng tập luậ
 
 Cơ chế Double-Buffering cho phép hot-reload ruleset tại runtime mà không cần lock đồng bộ. Ruleset được lưu trữ trong cấu trúc \texttt{spi\_ruleset\_t} được trỏ bởi atomic pointer \texttt{active\_ruleset}. Khi Worker thực hiện rule matching trên gói tin, nó đọc active ruleset bằng \texttt{atomic\_load\_explicit()} với \texttt{memory\_order\_acquire}. Khi administrator tải lại luật mới, Control Plane thread nạp ruleset mới vào Shadow buffer rồi swap pointer bằng \texttt{atomic\_store\_explicit()} với \texttt{memory\_order\_release}. Nhờ acquire-release memory ordering này, Worker thread luôn thấy dữ liệu nhất quán mà không bị ảnh hưởng bởi Control Plane write thread, đảm bảo zero packet drop khi reload.
 
+
 \begin{figure}[htbp]
     \centering
-    \resizebox{\textwidth}{!}{
+    % Đã loại bỏ hoàn toàn \resizebox
     \begin{tikzpicture}[
-        node distance=1.2cm and 2.2cm,
-        ptr/.style={draw, rectangle, minimum height=1.1cm, text width=2.8cm, fill=red!15, align=center, rounded corners, font=\scriptsize},
-        buf/.style={draw, rectangle, minimum height=1.1cm, text width=3.8cm, fill=green!15, align=center, rounded corners, font=\scriptsize},
+        % Thu hẹp khoảng cách ngang từ 1.8cm xuống 1.2cm
+        node distance=0.8cm and 1.2cm, 
+        % Thu gọn text width để tổng chiều ngang không vượt quá \textwidth
+        ptr/.style={draw, rectangle, minimum height=1cm, text width=2.4cm, fill=red!15, align=center, rounded corners, font=\scriptsize},
+        buf/.style={draw, rectangle, minimum height=1cm, text width=3.4cm, fill=green!15, align=center, rounded corners, font=\scriptsize},
         arrow/.style={->, >=stealth, thick}
     ]
-        % Nodes
-        \node[ptr] (active) {active\_ruleset\\Pointer\\(Atomic Read)};
-        \node[buf, right=of active, yshift=1.2cm] (rulesA) {Ruleset A\\(Active)};
-        \node[buf, right=of active, yshift=-1.2cm] (rulesB) {Ruleset B\\(Shadow / Inactive)};
-        \node[ptr, left=of active] (control) {Control Plane\\(Reload Thread)};
+        % 1. Xây dựng nhóm rẽ nhánh
+        \node[buf] (rulesA) {Ruleset A\\(Active)};
+        \node[buf, below=of rulesA] (rulesB) {Ruleset B\\(Shadow / Inactive)};
+        
+        % 2. Gộp nhóm
+        \node[fit=(rulesA)(rulesB), inner sep=0pt] (rules_group) {};
 
-        % Paths
-        \draw[arrow] (active.east) -- node[above, sloped] {Point to} (rulesA.west);
-        \draw[arrow, dashed] (active.east) -- node[below, sloped] {Swap target} (rulesB.west);
-        \draw[arrow] (control) -- node[above] {atomic\_store} (active);
-        \draw[arrow] (control.south) |- node[below, pos=0.75] {1. Write rules.cfg} (rulesB.west);
+        % 3. Căn giữa các thành phần Control
+        \node[ptr, left=of rules_group, xshift=-1cm] (active) {active\_ruleset\\Pointer\\(Atomic Read)};
+        \node[ptr, left=of active, xshift=-1cm] (control) {Control Plane\\(Reload Thread)};
+
+        % --- Kẻ các đường dẫn ---
+        \draw[arrow] (active.east) -- node[above, sloped, font=\scriptsize] {Point to} (rulesA.west);
+        \draw[arrow, dashed] (active.east) -- node[above, yshift=-1mm, sloped, font=\scriptsize] {Swap target} (rulesB.west);
+        
+        \draw[arrow] (control) -- node[above, font=\scriptsize] {atomic\_store} (active);
+        
+        \draw[arrow] (control.south) |- node[below, pos=0.75, font=\scriptsize] {1. Write rules.cfg} (rulesB.west);
     \end{tikzpicture}
-    }
     \caption{Cơ chế nạp nóng tập luật Double-Buffering.}
     \label{fig:double_buffering_detailed}
 \end{figure}
@@ -821,7 +850,7 @@ Hệ thống xây dựng bộ kịch bản kiểm thử toàn diện từ đơn 
     }
 \end{table}
 
-\section{Kết quả Benchmarking Hiệu năng}
+\section{Kết quả Benchmark Hiệu năng}
 Đo lường thông lượng xử lý và công suất dọn dẹp luồng của hệ thống dưới tải được so sánh trực tiếp tại Bảng \ref{tab:bench_perf}. Kịch bản đo đạc 10K Flows được khởi chạy bằng câu lệnh sau (với dung lượng Hugepages cấp phát là 1 GB và các tham số khác ở chế độ mặc định):
 \begin{verbatim}
 ./build/flowtable -l 0-4 \
@@ -911,51 +940,5 @@ Mặc dù hệ thống đáp ứng xuất sắc các chỉ tiêu kỹ thuật đ
     \bibitem{rfc2544} S. Bradner, J. McQuaid, \textit{Benchmarking Methodology for Network Interconnect Devices}, RFC 2544, March 1999.
     \bibitem{lockfree} Maurice Herlihy, Nir Shavit, \textit{The Art of Multiprocessor Programming}, Morgan Kaufmann, 2008.
 \end{thebibliography}
-
-\newpage
-\chapter*{Phụ lục A: Hướng dẫn cài đặt và vận hành}
-\addcontentsline{toc}{chapter}{Phụ lục A: Hướng dẫn cài đặt và vận hành}
-
-\section*{A.1 Khởi tạo môi trường Hugepages}
-Để chạy ứng dụng với DPDK EAL, người dùng cần cấp phát tối thiểu 1GB bộ nhớ đệm Hugepages trên hệ điều hành Linux:
-\begin{verbatim}
-# Cấp phát 512 trang Hugepage kích thước 2MB
-echo 512 | sudo tee \
-  /sys/kernel/mm/hugepages/hugepages-2048kB/nr_hugepages
-
-# Mount Hugepage filesystem để ứng dụng DPDK truy cập
-sudo mkdir -p /mnt/huge
-sudo mount -t hugetlbfs nodev /mnt/huge
-\end{verbatim}
-
-\section*{A.2 Biên dịch mã nguồn}
-Ứng dụng sử dụng Makefile tiêu chuẩn tương thích với trình biên dịch GCC:
-\begin{verbatim}
-# Thực hiện dọn dẹp build cũ và biên dịch toàn bộ modules
-make clean && make
-
-# Biên dịch riêng thư mục test cases
-make tests
-\end{verbatim}
-
-\section*{A.3 Khởi chạy các kịch bản kiểm thử hiệu năng}
-Khởi chạy kiểm thử thông lượng hệ thống ở chế độ TUI Dashboard thời gian thực cho kịch bản 10K Flows:
-\begin{verbatim}
-# Chạy stress-test 10K flows với 4 Workers, ring/pool size 65k
-./build/flowtable -l 0-4 \
-  --vdev="net_pcap0,rx_pcap=traffic_10k.pcap,infinite_rx=1" \
-  -- -w 4 -c 65536 -t 5 -r rules.cfg -g flowtable.log \
-  --ring-size 65536 --pool-size 65536 -h
-\end{verbatim}
-
-Để chạy kịch bản 100K Flows với dung lượng hàng đợi lớn hơn:
-\begin{verbatim}
-# Chạy stress-test 100K flows với 4 Workers, ring/pool size 262k
-./build/flowtable -l 0-4 \
-  --vdev="net_pcap0,rx_pcap=traffic_100k.pcap,infinite_rx=1" \
-  -- -w 4 -c 131072 -t 5 -r rules.cfg -g flowtable.log \
-  --ring-size 262144 --pool-size 262144 -h
-\end{verbatim}
-
 \end{document}
 

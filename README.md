@@ -74,7 +74,9 @@ flowchart TD
 
 When the first packet of a new flow arrives, the worker is selected by:
 
-$$\text{Worker ID} = \text{src\_ip} \bmod N$$
+```math
+\text{Worker ID} = \text{src\_ip} \bmod N
+```
 
 Subsequent packets of the same flow are routed directly to the same worker via a fast Flow Table lookup — no re-hashing required.
 

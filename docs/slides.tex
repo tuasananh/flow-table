@@ -1,0 +1,410 @@
+\documentclass[aspectratio=169]{beamer}
+\usepackage{tikz}
+\usepackage{calc}
+\usepackage{polyglossia}
+\setmainlanguage{vietnamese}
+\usepackage{amsthm,amsmath,amssymb}
+\usepackage{subcaption}
+\setbeamertemplate{theorems}[numbered]
+
+%% TYPESET
+\makeatletter
+\newcommand{\leqnomode}{\tagsleft@true}
+\newcommand{\reqnomode}{\tagsleft@false}
+\makeatother
+\let\Mathcal\mathcal
+\usepackage{dutchcal}
+\newcommand{\norm}[1]{\left\lVert#1\right\rVert}
+\newcommand{\abs}[1]{\left\lvert#1\right\rvert}
+\newcommand{\gr}{\operatorname{gr}}
+\newcommand{\rank}{\operatorname{rank}}
+\newcommand{\toto}{\rightrightarrows}%
+\newcommand{\F}{\Mathcal{F}}%
+\newcommand{\K}{\mathbb{K}}%
+\newcommand{\R}{\mathbb{R}}%
+\def\C{\mathbb{C}}%
+\newcommand{\dom}{\operatorname{dom}}%
+\newcommand{\im}{\operatorname{im}}%
+\newcommand{\g}{\mathcal{g}}%
+\global\long\def\MP{\text{mp}}%
+
+\newif\iffirsttoc
+\firsttoctrue
+\AtBeginSection[]
+{
+    \begin{frame}
+        \frametitle{Mục lục}  
+        \tableofcontents[currentsection]
+        \vspace{0.5cm}
+    \end{frame} 
+}
+\usetheme{hust} % Đảm bảo bạn có theme HUST trong thư mục biên dịch, nếu không có thể đổi sang \usetheme{Madrid}
+
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,calc,fit,decorations.pathreplacing}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18} % Khắc phục warning của pgfplots
+\usepackage{booktabs}
+\usepackage{array}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash\hspace{0pt}}p{#1}}
+\usepackage{graphicx}
+\usepackage{adjustbox}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{caption}
+\usetikzlibrary{overlay-beamer-styles}
+
+\definecolor{lingineInk}{HTML}{231F20}
+\definecolor{lingineGreen}{HTML}{1B7F3A}
+\definecolor{lingineBlue}{HTML}{1D5D9B}
+\definecolor{lingineGold}{HTML}{F3C108}
+
+\newcommand{\code}[1]{\texttt{\small #1}}
+
+\tikzset{
+  flowbox/.style={draw=hustred, thick, rounded corners=2pt, align=center, minimum height=0.62cm, text width=2.55cm, fill=white, font=\small},
+  redbox/.style={draw=hustred, thick, rounded corners=2pt, align=center, minimum height=0.62cm, fill=red!15, font=\small},
+  darkbox/.style={draw=lingineInk, thick, rounded corners=2pt, align=center, minimum height=0.62cm, fill=black!10, font=\small},
+  goodbox/.style={draw=lingineGreen, thick, rounded corners=2pt, align=center, minimum height=0.62cm, fill=green!15, font=\small},
+  arrow/.style={-{Latex[length=2mm]}, thick},
+  redarrow/.style={-{Latex[length=2mm]}, thick, hustred}
+}
+
+\title{FlowTable}
+\subtitle{\textbf{Hệ thống phân tải luồng và quản lý Flow Table hiệu năng cao sử dụng DPDK}}
+\author{Trần Tuấn Anh}
+\date{Hà Nội, \today}
+
+\begin{document}
+
+\begin{frame}[noframenumbering,Title]
+  \maketitle
+\end{frame}
+
+% ==========================================
+% SLIDE 2: ĐẶT VẤN ĐỀ & THÁCH THỨC
+% ==========================================
+\begin{frame}{1. Bối cảnh \& Thách thức mạng lõi (Data Plane)}
+  \begin{itemize}
+    \item \textbf{Yêu cầu 5G \& IoT:} Xử lý hàng chục triệu PPS, theo dõi hàng triệu phiên kết nối. \pause
+    \vspace{0.2cm}
+    \item \textbf{Giới hạn của Linux Kernel truyền thống:}
+  \end{itemize}
+  \vspace{0.3cm}
+  
+  \begin{center}
+  \begin{tikzpicture}[node distance=2.6cm, auto, thick]
+      \onslide<3->{ \node[flowbox, fill=gray!20] (nic) {\textbf{NIC} \\ \scriptsize Gói tin đến}; }
+      \onslide<4->{ 
+          \node[redbox, right=of nic] (kernel) {\textbf{Linux Kernel} \\ \scriptsize Xử lý Network Stack}; 
+          \draw[redarrow] (nic) -- node[above]{\scriptsize Interrupts (1)} (kernel); 
+      }
+      \onslide<5->{ 
+          \node[flowbox, right=of kernel] (app) {\textbf{User App}}; 
+          \draw[redarrow] (kernel) -- node[above]{\scriptsize Context Switch (2)} node[below]{\scriptsize Buffer Copy (3)} (app); 
+      }
+  \end{tikzpicture}
+  \end{center}
+  
+  \vspace{0.2cm}
+  \begin{itemize}
+    \onslide<4->{\item[1.] \textbf{Interrupt Storm:} Ngắt phần cứng liên tục $\rightarrow$ Ô nhiễm L1/L2 Cache.}
+    \onslide<5->{\item[2 \& 3.] \textbf{Overhead:} Chuyển đổi ngữ cảnh tốn kém \& Sao chép RAM dư thừa.}
+  \end{itemize}
+\end{frame}
+
+% ==========================================
+% SLIDE 3: CÔNG NGHỆ KERNEL BYPASS & DPDK
+% ==========================================
+\begin{frame}{2. Giải pháp: Kernel Bypass với DPDK}
+  \begin{block}{Bản chất của DPDK (Data Plane Development Kit)}
+    Ánh xạ trực tiếp bộ nhớ NIC vào Không gian người dùng (User Space).
+  \end{block}
+  \vspace{0.3cm}
+  
+  \begin{center}
+  \begin{tikzpicture}[node distance=3cm, auto, thick]
+      \node[flowbox, fill=gray!20] (nic) {\textbf{NIC}};
+      \onslide<2->{
+          \node[goodbox, right=of nic, text width=4cm] (dpdk) {\textbf{DPDK App} \\ \scriptsize (User Space)};
+          \draw[arrow, lingineGreen, -{Latex[length=3mm]}] (nic) to[bend left=15] node[above]{\textbf{Zero-Copy \& Polling}} (dpdk);
+      }
+      \onslide<3->{
+          \node[redbox, right=of nic, yshift=-1.5cm, opacity=0.5] (kernel) {Linux Kernel};
+          \draw[redarrow, dashed, opacity=0.5] (nic) to[bend right=15] node[below]{\scriptsize Bỏ qua (Bypass)} (kernel);
+      }
+  \end{tikzpicture}
+  \end{center}
+
+  \begin{itemize}
+    \onslide<4->{\item \textbf{Poll Mode Driver (PMD):} Quét liên tục, loại bỏ 100\% ngắt (Interrupts).} 
+    \onslide<5->{\item \textbf{Hugepages (2MB/1GB):} Giảm thiểu TLB Miss khi tải cao.}
+  \end{itemize}
+\end{frame}
+
+% ==========================================
+% SLIDE 4: KIẾN TRÚC TỔNG THỂ (PIPELINE)
+% ==========================================
+\begin{frame}{3. Kiến trúc Luồng Xử lý (Dispatcher-Worker)}
+  
+  \begin{center}
+  \begin{tikzpicture}[scale=0.9, transform shape, node distance=2cm and 1.1cm]
+      % NIC
+      \onslide<1->{
+          \node[darkbox] (nic) {\textbf{NIC Rx}};
+      }
+      % Dispatcher
+      \onslide<2->{
+          \node[flowbox, fill=blue!10, right=1.9cm of nic, text width=3cm] (dispatcher) {\textbf{Dispatcher (Core 0)} \\ \scriptsize Trích xuất 5-Tuple \\ Tra cứu Flow Table};
+          \draw[arrow] (nic) -- node[above]{\scriptsize Burst Rx} (dispatcher);
+      }
+      % SPSC Rings
+      \onslide<3->{
+          \node[goodbox, right=of dispatcher, yshift=1.5cm, text width=2.5cm] (ring1) {\textbf{SPSC Ring 1} \\ \scriptsize Lock-free};
+          \node[goodbox, right=of dispatcher, yshift=-1.5cm, text width=2.5cm] (ring2) {\textbf{SPSC Ring N} \\ \scriptsize Lock-free};
+          \draw[arrow] (dispatcher) -- (ring1);
+          \draw[arrow] (dispatcher) -- (ring2);
+      }
+      % Workers
+      \onslide<4->{
+          \node[flowbox, fill=orange!10, right=of ring1, text width=3cm] (worker1) {\textbf{Worker 1} \\ \scriptsize Rule Engine (SPI) \\ Stats Update};
+          \node[flowbox, fill=orange!10, right=of ring2, text width=3cm] (worker2) {\textbf{Worker N} \\ \scriptsize Rule Engine (SPI) \\ Stats Update};
+          \draw[arrow] (ring1) -- (worker1);
+          \draw[arrow] (ring2) -- (worker2);
+      }
+  \end{tikzpicture}
+  \end{center}
+  
+  \vspace{0.2cm}
+  \begin{itemize}
+      \onslide<5->{\item \textbf{Flow Affinity:} Dispatcher điều phối gói tin cùng luồng vào cùng một Worker.}
+      \onslide<6->{\item \textbf{Triệt tiêu tranh chấp:} Hàng đợi Single-Producer Single-Consumer (SPSC) không cần khóa bộ nhớ (Lock-free).}
+  \end{itemize}
+\end{frame}
+
+% ==========================================
+% SLIDE 5: FLOW TABLE & CUCKOO HASHING
+% ==========================================
+\begin{frame}{4. Quản lý trạng thái với Cuckoo Hashing}
+  \begin{columns}
+    \begin{column}{0.45\textwidth}
+      \textbf{Tối ưu cấu trúc bản ghi:}
+      \begin{itemize}
+        \item Kích thước: Đúng \textbf{48 bytes}.
+        \item Dữ liệu: 5-Tuple, Timestamp, Atomic Counters.
+      \end{itemize}
+      \vspace{0.3cm}
+      \onslide<2->{
+      \textbf{Cuckoo Hashing (\texttt{rte\_hash}):}
+      \begin{itemize}
+        \item Độ trễ tra cứu: Hằng số $\mathbf{O(1)}$.
+        \item Hoạt động ổn định ngay cả khi bảng băm đầy $\mathbf{>95\%}$.
+      \end{itemize}
+      }
+    \end{column}
+    
+    \begin{column}{0.5\textwidth}
+      \onslide<3->{
+      \begin{block}{Tính năng Ghi song song không khóa}
+        \centering
+        \small \texttt{RW\_CONCURRENCY\_LF}
+        
+        \vspace{0.2cm}
+        Dispatcher có thể tra cứu số lượng lớn (\textbf{Bulk Lookup}) cùng lúc tiến trình Aging đang xóa kết nối ngầm mà \textbf{không bị Block}.
+      \end{block}
+      }
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ==========================================
+% SLIDE 6: FLOW AGING & RCU QSBR
+% ==========================================
+\begin{frame}{5. Cơ chế dọn dẹp kết nối an toàn (RCU QSBR)}
+  Tác vụ dọn dẹp luồng (\textit{Flow Aging}) chạy bất đồng bộ để bảo vệ hiệu năng Fast-path.
+  \vspace{0.4cm}
+
+  \begin{center}
+  \begin{tikzpicture}[node distance=1.9cm, auto, thick]
+      % States
+      \onslide<2->{ 	
+          \node[flowbox, draw=lingineGreen, fill=green!10, text width=2.8cm] (active) {\textbf{1. Active} \\ \scriptsize Đang phục vụ tra cứu gói tin}; 
+      }
+      \onslide<3->{ 
+          \node[flowbox, draw=lingineGold, fill=yellow!10, right=of active, text width=2.8cm] (pending) {\textbf{2. Pending Reclaim} \\ \scriptsize Xóa khỏi Index, chờ hoàn tất xử lý}; 
+          \draw[arrow] (active) -- node[above]{\scriptsize Timeout ($>5s$)} (pending); 
+      }
+      \onslide<4->{ 
+          \node[flowbox, draw=hustred, fill=red!10, right=of pending, text width=2.8cm] (reclaimed) {\textbf{3. Reclaimed} \\ \scriptsize Thu hồi bộ nhớ an toàn về mempool}; 
+          \draw[arrow] (pending) -- node[above]{\scriptsize QSBR Check} (reclaimed); 
+      }
+  \end{tikzpicture}
+  \end{center}
+  \vspace{0.3cm}
+  \begin{itemize}
+      \onslide<5->{\item \textbf{Chiến lược 2 bước (Two-Pass):} Duyệt phân đoạn nhỏ (Chunk-based) thu thập khóa $\rightarrow$ Xóa hàng loạt.}
+      \onslide<6->{\item \textbf{RCU QSBR:} Đảm bảo không xảy ra lỗi \textbf{Use-After-Free} khi Dispatcher vẫn đang giữ tham chiếu.}
+  \end{itemize}
+\end{frame}
+
+% ==========================================
+% SLIDE 7: SPI RULE ENGINE & DOUBLE-BUFFERING
+% ==========================================
+\begin{frame}{6. SPI Rule Engine \& Double-Buffering}
+  \begin{itemize}
+    \item \textbf{SPI (Shallow Packet Inspection):} So khớp Wildcard IP/Port theo nguyên tắc \textit{First-Match Wins}.
+  \end{itemize}
+  \vspace{0.2cm}
+  
+  \onslide<2->{
+  \begin{center}
+  \begin{tikzpicture}[scale=0.9, transform shape, node distance=1.5cm]
+      \node[darkbox, text width=3cm] (admin) {\textbf{Control Plane} \\ \scriptsize Admin tải luật mới};
+      
+      \node[flowbox, fill=gray!20, right=3cm of admin, text width=3cm] (shadow) {\textbf{Shadow Buffer} \\ \scriptsize Đang ghi cấu hình};
+      
+      \node[goodbox, above=0.5cm of shadow, text width=3cm] (active) {\textbf{Active Buffer} \\ \scriptsize Đang lọc gói tin};
+      
+      \node[flowbox, right=2cm of active, text width=2cm] (worker) {\textbf{Worker Cores}};
+      
+      \draw[arrow] (admin) -- (shadow);
+      \draw[arrow] (active) -- (worker);
+      
+      \onslide<3->{
+          \draw[arrow, lingineGreen, dashed, line width=1pt] (shadow) to[bend left=30] node[left=0.1cm]{\textbf{Atomic Swap Pointer}} (active);
+      }
+  \end{tikzpicture}
+  \end{center}
+  }
+
+  \begin{itemize}
+      \onslide<4->{\item \textbf{Cập nhật cấu hình nóng:} Đổi con trỏ bằng chỉ thị \textbf{Acquire-Release memory ordering}.}
+      \onslide<5->{\item \textbf{Kết quả:} \textbf{Zero Packet Drop} trong thời gian reload cấu hình.}
+  \end{itemize}
+\end{frame}
+
+% ==========================================
+% SLIDE 8: GIAO DIỆN GIÁM SÁT THỜI GIAN THỰC (TUI)
+% ==========================================
+\begin{frame}{7. Giao diện Giám sát Thời gian thực (ncurses TUI)}
+  \begin{itemize}
+    \item \textbf{Giám sát thời gian thực:} Hiển thị trực quan thông lượng hệ thống (Mpps, Gbps) và trạng thái chi tiết của Flow Table. \pause
+    \vspace{0.15cm}
+    \item \textbf{Thống kê theo Lõi Worker:} 
+      \begin{itemize}
+        \item Giám sát tải xử lý thời gian thực (PPS, Rx/Tx Pkts).
+        \item Theo dõi chi tiết tỉ lệ rớt gói tin do phân tải hoặc lọc luật.
+      \end{itemize} \pause
+    \vspace{0.15cm}
+    \item \textbf{Phân loại giao thức:} Phân tích lưu lượng theo giao thức (HTTP, HTTPS, DNS, TCP, UDP, OTHER). \pause
+    \vspace{0.15cm}
+    \item \textbf{Phím tắt điều khiển trực tiếp:} 
+      \begin{itemize}
+        \item \texttt{[C]}: Khởi tạo lại tất cả bộ đếm (Clear Stats).
+        \item \texttt{[R]}: Nạp lại file cấu hình luật nóng (Reload Rules) bất đồng bộ.
+        \item \texttt{[Q]}: Thoát ứng dụng an toàn (Graceful Quit).
+      \end{itemize}
+  \end{itemize}
+\end{frame}
+
+% ==========================================
+% SLIDE 9: TRỰC QUAN GIAO DIỆN TERMINAL DASHBOARD
+% ==========================================
+\begin{frame}{8. Trực quan Giao diện Giám sát Terminal Dashboard}
+  \begin{center}
+    \includegraphics[height=\textheight]{tui.png}
+  \end{center}
+\end{frame}
+
+% ==========================================
+% SLIDE 10: THỰC NGHIỆM KẾT QUẢ CHỨC NĂNG
+% ==========================================
+\begin{frame}{9. Ma trận Kịch bản Kiểm thử}
+  \begin{table}
+    \centering
+    \footnotesize
+    \begin{tabular}{L{2cm} L{5cm} L{3.5cm} c}
+      \toprule
+      \textbf{Kịch bản} & \textbf{Mục tiêu kiểm thử} & \textbf{Kỳ vọng hệ thống} & \textbf{Trạng thái} \\
+      \midrule
+      \textbf{TC-01 / 02} & Khởi tạo EAL \& Trích xuất 5-Tuple & Phân tích đúng NBO & \textcolor{lingineGreen}{\textbf{PASSED}} \\ \pause
+      \textbf{TC-03 / 04} & Vòng đời Hashing \& RCU & Không rò rỉ RAM & \textcolor{lingineGreen}{\textbf{PASSED}} \\ \pause
+      \textbf{TC-05 / 08} & Phân tải luồng của Dispatcher & Độ lệch tải $\le 1.2\%$ & \textcolor{lingineGreen}{\textbf{PASSED}} \\ \pause
+      \textbf{TC-06 / 07} & Match SPI \& Cập nhật luật nóng & Zero-Downtime & \textcolor{lingineGreen}{\textbf{PASSED}} \\ \pause
+      \textbf{TC-09} & Flow Aging dưới tải cao & Dọn dẹp an toàn & \textcolor{lingineGreen}{\textbf{PASSED}} \\
+      \bottomrule
+    \end{tabular}
+  \end{table}
+\end{frame}
+
+% ==========================================
+% SLIDE 11: KẾT QUẢ BENCHMARK HIỆU NĂNG
+% ==========================================
+\begin{frame}{10. Benchmark Thông lượng hệ thống (Mpps)}
+  \textit{Phần cứng: Intel Core i9-13900HX ảo hóa QEMU/KVM.}
+  
+  \begin{columns}
+      \begin{column}{0.5\textwidth}
+          \begin{center}
+           \begin{tikzpicture}
+              \begin{axis}[
+                  ybar,
+                  bar shift=0pt,
+                  enlargelimits=0.3,
+                  ylabel={Thông lượng (Mpps)},
+                  symbolic x coords={10K Flows,100K Flows},
+                  xtick={10K Flows,100K Flows},
+                  nodes near coords,
+                  nodes near coords align={vertical},
+                  bar width=40pt,
+                  ymin=0, ymax=22,
+                  width=0.9\textwidth, height=5.5cm,
+                  ymajorgrids=true,
+                  grid style=dashed
+                  ]
+                  \addplot[fill=lingineGreen, draw=none] coordinates {(10K Flows, 18.80)};
+                  \addplot[fill=gray, draw=none] coordinates {(100K Flows, 11.80)};
+              \end{axis}
+          \end{tikzpicture}
+          \end{center}
+      \end{column}
+      
+      \begin{column}{0.5\textwidth}
+          \begin{itemize}
+              \item \textbf{10K Flows:} Băng thông $\sim 6.50$ Gbps.
+              \item \textbf{100K Flows:} Băng thông $\sim 4.10$ Gbps.
+              \item \textbf{Tỷ lệ rớt gói (Ring Buffer):} $\mathbf{0.0\%}$.
+          \end{itemize}
+      \end{column}
+  \end{columns}
+\end{frame}
+
+% ==========================================
+% SLIDE 11: KẾT LUẬN & HƯỚNG PHÁT TRIỂN
+% ==========================================
+\begin{frame}{11. Kết luận \& Lộ trình Phát triển}
+  \begin{columns}
+    \begin{column}{0.5\textwidth}
+      \textbf{Thành quả đạt được:}
+      \begin{itemize}
+        \item Xây dựng thành công Data Plane đạt hàng chục triệu PPS trên User Space. \pause
+        \item Làm chủ: Lock-free Hash, SPSC Ring, RCU QSBR, và NUMA-aware. \pause
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.5\textwidth}
+      \textbf{Lộ trình nâng cấp:}
+      \begin{itemize}
+        \item \textbf{Hardware RSS Offloading:} Phân băm trực tiếp từ SmartNIC $\rightarrow$ Triệt tiêu nút thắt Dispatcher (Core 0). \pause
+        \item \textbf{Dynamic Scaling:} Tự động co giãn luồng Worker theo thông lượng thời gian thực.
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  
+  \vspace{0.6cm}
+  \pause
+  \begin{center}
+      \Large\textbf{\textcolor{lingineBlue}{CẢM ƠN MỌI NGƯỜI LẮNG NGHE!}}
+  \end{center}
+\end{frame}
+
+\end{document}

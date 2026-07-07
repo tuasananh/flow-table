@@ -51,15 +51,13 @@
 }
 \makeatother
 
-\addtobeamertemplate{navigation symbols}{%
-    \vspace{0.1cm}\color{hustred}%
-}{%
-    \hspace{2em}%
-    \usebeamerfont{footline}%
-    \footnotesize % Increased from \Large. Use \LARGE or \Huge if you want it slightly smaller/bigger
-    \raisebox{0.095em}{\insertframenumber}% Adjust the 0.15em value to fine-tune vertical alignment
-    \hspace{2em}%
+\setbeamertemplate{navigation symbols}{%
+  \usebeamerfont{footline}%
+  \textcolor{hustred}{\insertframenumber}%
+  \hspace{1.5em}%
 }
+
+\defbeamertemplate*{footline}{standard}{}
 
 
 \makeatletter
@@ -85,8 +83,8 @@
 	\newlength{\titleareaheight}
 	\newlength{\titleareawidth}
 	\newlength{\titleareadepth}
-	\setlength{\titleareaheight}{\paperheight - 0.5\titlepad}
-	\setlength{\titleareawidth}{\paperwidth - 0.5\titlepad}
+	\setlength{\titleareaheight}{\textheight}
+	\setlength{\titleareawidth}{\textwidth}
 	\parbox[t][\titleareaheight]{\titleareawidth}{%
       \begin{center}
 		\vfill
@@ -108,8 +106,8 @@
 			\usebeamerfont{date}\insertdate
 		\end{beamercolorbox}
 		\vfill
-		\setbeamercolor{tmp}{fg=hustred2}
-		\vspace{\headsep}
+		{\scriptsize Source: \href{https://github.com/tuasananh/flow-table}{\texttt{https://github.com/tuasananh/flow-table}}}
+		\vspace*{0.2cm}
       \end{center}
 	}
 }
